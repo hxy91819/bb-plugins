@@ -1573,15 +1573,15 @@ describe("ThreadRow", () => {
   });
 
   it.each([
-    { flag: "runtimeWorking" as const, indicator: "runtime" },
-    { flag: "workflow" as const, indicator: "workflow" },
-    { flag: "backgroundAgent" as const, indicator: "background-agent" },
-    { flag: "backgroundCommand" as const, indicator: "background-command" },
-    { flag: "planMode" as const, indicator: "plan-mode" },
-    { flag: "goal" as const, indicator: "goal" },
-  ])(
-    "rolls collapsed child $indicator work into a read parent without child unread state",
-    ({ flag, indicator }) => {
+    "runtimeWorking",
+    "workflow",
+    "backgroundAgent",
+    "backgroundCommand",
+    "planMode",
+    "goal",
+  ] as const)(
+    "shows the child-thread icon for collapsed child %s activity",
+    (flag) => {
       renderThreadRow({
         thread: createThread({ lastReadAt: 1, latestAttentionAt: 1 }),
         options: {
@@ -1600,7 +1600,12 @@ describe("ThreadRow", () => {
         },
       });
 
-      expect(renderedIndicators()).toEqual([indicator]);
+      expect(
+        screen
+          .getByRole("img", { name: "Child threads working" })
+          .getAttribute("data-icon"),
+      ).toBe("ChildThread");
+      expect(renderedIndicators()).toEqual([]);
     },
   );
 
@@ -1676,32 +1681,60 @@ describe("ThreadRow", () => {
           name: /Thread working with unread replies$/,
         }),
       ).toBeNull();
-      expect(renderedIndicators()).toEqual(!split ? ["runtime"] : []);
+      if (status === "idle") {
+        expect(
+          screen.getByRole("img", { name: /Child threads working$/ }),
+        ).not.toBeNull();
+      } else {
+        expect(renderedIndicators()).toEqual(split ? [] : ["runtime"]);
+      }
     },
   );
 
-  it("shows child work without treating a hidden child draft as a parent draft", () => {
-    renderThreadRow({
-      thread: createThread({ lastReadAt: 1, latestAttentionAt: 1 }),
-      hiddenDraftThreadIds: ["thr_hidden_child"],
-      options: {
-        kind: "parent",
-        depth: 1,
-        isCompact: false,
-        isCollapsed: true,
-        childCount: 1,
-        childActivity: {
-          ...NO_COLLAPSED_CHILD_ACTIVITY,
-          threadIds: ["thr_hidden_child"],
-          working: true,
-          runtimeWorking: true,
+  it.each([false, true])(
+    "switches from the child status to the parent's own working status (split=%s)",
+    (split) => {
+      const thread = createThread({ lastReadAt: 1, latestAttentionAt: 1 });
+      const childLabel = split
+        ? "Thread — open in split; Child threads working"
+        : "Child threads working";
+      const row = (split ? renderSplitThreadRow : renderThreadRow)({
+        thread,
+        hiddenDraftThreadIds: ["thr_hidden_child"],
+        options: {
+          kind: "parent",
+          depth: 1,
+          isCompact: false,
+          isCollapsed: true,
+          childCount: 1,
+          childActivity: {
+            ...NO_COLLAPSED_CHILD_ACTIVITY,
+            threadIds: ["thr_hidden_child"],
+            working: true,
+            runtimeWorking: true,
+          },
+          onToggleCollapsed: vi.fn(),
         },
-        onToggleCollapsed: vi.fn(),
-      },
-    });
+      });
 
-    expect(renderedIndicators()).toEqual(["runtime"]);
-  });
+      expect(screen.getByRole("img", { name: childLabel })).not.toBeNull();
+      row.rerenderThreadRow({
+        ...thread,
+        status: "active",
+        runtimeStatus: "active",
+      });
+      expect(screen.queryByRole("img", { name: childLabel })).toBeNull();
+      if (split) {
+        expect(
+          screen.getByRole("img", {
+            name: "Thread — open in split; Thread working",
+          }),
+        ).not.toBeNull();
+      } else {
+        expect(renderedIndicators()).toEqual(["runtime"]);
+      }
+    },
+  );
 
   it("ignores hidden child activity once the parent is expanded", () => {
     renderThreadRow({

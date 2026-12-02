@@ -87,6 +87,8 @@ import {
   SIDEBAR_ROW_OPEN_IN_SPLIT_STATE_CLASS,
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
   SIDEBAR_STATUS_GLYPH_BOX_CLASS,
+  SIDEBAR_STATUS_ICON_CLASS,
+  SIDEBAR_WORKING_STATUS_COLOR_CLASS,
   getSidebarThreadGroupLineLeft,
   getSidebarThreadRowPaddingLeft,
 } from "@/components/ui/sidebar-row-classes";
@@ -562,17 +564,22 @@ function ThreadRowComponent({
     pluginThreadRowStatus,
   );
   const trailingIndicatorKind = trailingIndicatorResolution.indicatorKind;
+  const hasRunningPluginStatus = pluginThreadRowStatus?.tone === "running";
   const splitIndicatorIsWorking = hasThreadListWorkingActivity(
     trailingIndicatorState,
-    pluginThreadRowStatus?.tone === "running",
+    hasRunningPluginStatus,
   );
-  const showUnreadWorkingStatus =
-    showUnreadReplies &&
+  const canShowWorkingStatus =
     splitIndicatorIsWorking &&
     !trailingIndicatorState.hasPendingInteraction &&
     !trailingIndicatorState.hasUnreadError &&
     !trailingIndicatorState.hasUnsubmittedDraft &&
     !trailingIndicatorResolution.rowStatusIsVisible;
+  const showUnreadWorkingStatus = showUnreadReplies && canShowWorkingStatus;
+  const showChildWorkingStatus =
+    canShowWorkingStatus &&
+    hasHiddenChildren &&
+    !hasThreadListWorkingActivity(threadStatus, hasRunningPluginStatus);
   const showUnreadIdleStatus =
     showUnreadReplies &&
     trailingIndicatorKind === "unread-success" &&
@@ -950,7 +957,7 @@ function ThreadRowComponent({
                   "absolute inset-0 flex items-center justify-center",
                 )}
               >
-                {showUnreadWorkingStatus ? (
+                {showUnreadWorkingStatus || showChildWorkingStatus ? (
                   <span
                     data-sidebar-thread-trailing-indicator=""
                     className={cn(
@@ -958,13 +965,30 @@ function ThreadRowComponent({
                       SIDEBAR_STATUS_GLYPH_BOX_CLASS,
                     )}
                   >
-                    <UnreadWorkingGlyph
-                      label={
-                        miniMap
-                          ? `${labelTitle} — open in split; Thread working with unread replies`
-                          : "Thread working with unread replies"
-                      }
-                    />
+                    {showUnreadWorkingStatus ? (
+                      <UnreadWorkingGlyph
+                        label={
+                          miniMap
+                            ? `${labelTitle} — open in split; Thread working with unread replies`
+                            : "Thread working with unread replies"
+                        }
+                      />
+                    ) : (
+                      <Icon
+                        name="ChildThread"
+                        className={cn(
+                          "animate-shine-icon",
+                          SIDEBAR_STATUS_ICON_CLASS,
+                          SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+                        )}
+                        role="img"
+                        aria-label={
+                          miniMap
+                            ? `${labelTitle} — open in split; Child threads working`
+                            : "Child threads working"
+                        }
+                      />
+                    )}
                   </span>
                 ) : miniMap && !showUnreadIdleStatus ? (
                   <span

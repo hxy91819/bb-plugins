@@ -1,6 +1,6 @@
 # Thread list extras
 
-The sidebar replacement keeps parent unread replies visible while parent or collapsed child work is running. It uses the existing trailing status position: the host unread dot when idle, or a rotating ring with a stationary envelope while working. Error, input, draft and plugin status priorities remain in effect.
+The sidebar shows a child-thread icon on a collapsed parent when only its descendants are working. Parent unread replies take precedence over that icon. They appear in the trailing status position as the host unread dot when idle or a rotating ring with a stationary envelope while work is running. Error, input, draft and plugin status priorities remain in effect.
 
 Unread side chats also contribute to their source thread's status, including a side chat owned by a child thread. A collapsed row includes side-chat unread from the descendants listed in that row; expanded rows show each owner's status separately. Reading a source thread does not read its side chats. Archived rows do not show side-chat unread.
 
