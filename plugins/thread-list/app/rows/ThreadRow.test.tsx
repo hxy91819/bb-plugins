@@ -1603,7 +1603,8 @@ describe("ThreadRow", () => {
       expect(
         screen
           .getByRole("img", { name: "Child threads working" })
-          .getAttribute("data-icon"),
+          .querySelector("[data-icon]")
+          ?.getAttribute("data-icon"),
       ).toBe("ChildThread");
       expect(renderedIndicators()).toEqual([]);
     },

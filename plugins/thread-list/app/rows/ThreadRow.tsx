@@ -576,10 +576,15 @@ function ThreadRowComponent({
     !trailingIndicatorState.hasUnsubmittedDraft &&
     !trailingIndicatorResolution.rowStatusIsVisible;
   const showUnreadWorkingStatus = showUnreadReplies && canShowWorkingStatus;
-  const showChildWorkingStatus =
+  const childWorkingLabel =
     canShowWorkingStatus &&
+    !showUnreadReplies &&
     hasHiddenChildren &&
-    !hasThreadListWorkingActivity(threadStatus, hasRunningPluginStatus);
+    !hasThreadListWorkingActivity(threadStatus, hasRunningPluginStatus)
+      ? miniMap
+        ? `${labelTitle} — open in split; Child threads working`
+        : "Child threads working"
+      : undefined;
   const showUnreadIdleStatus =
     showUnreadReplies &&
     trailingIndicatorKind === "unread-success" &&
@@ -957,9 +962,11 @@ function ThreadRowComponent({
                   "absolute inset-0 flex items-center justify-center",
                 )}
               >
-                {showUnreadWorkingStatus || showChildWorkingStatus ? (
+                {showUnreadWorkingStatus || childWorkingLabel ? (
                   <span
                     data-sidebar-thread-trailing-indicator=""
+                    role={childWorkingLabel ? "img" : undefined}
+                    aria-label={childWorkingLabel}
                     className={cn(
                       SIDEBAR_ROW_GLYPH_SLOT_CLASS,
                       SIDEBAR_STATUS_GLYPH_BOX_CLASS,
@@ -981,12 +988,7 @@ function ThreadRowComponent({
                           SIDEBAR_STATUS_ICON_CLASS,
                           SIDEBAR_WORKING_STATUS_COLOR_CLASS,
                         )}
-                        role="img"
-                        aria-label={
-                          miniMap
-                            ? `${labelTitle} — open in split; Child threads working`
-                            : "Child threads working"
-                        }
+                        aria-hidden
                       />
                     )}
                   </span>
