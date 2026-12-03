@@ -21,7 +21,7 @@ export interface QueryOptions {
 }
 
 export function normalizeAgyUsage(raw: string): ProviderUsageResult {
-  const text = stripVTControlCharacters(raw).trim();
+  const text = stripVTControlCharacters(raw).replace(/^[\r\n]+|[\r\n]+$/g, "");
   if (/not logged in|not logged into|please log in/i.test(text))
     return { supported: true, usage: { status: "unauthenticated" } };
   if (/(?:token|session).{0,30}expired/i.test(text))
@@ -36,13 +36,16 @@ export function normalizeAgyUsage(raw: string): ProviderUsageResult {
       !["Weekly Limit Remaining", "Five Hour Limit Remaining"].includes(
         metric,
       ) ||
-      !/^\d+(?:\.\d+)?%$/.test(remaining) ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(reset)
+      (remaining === "disabled"
+        ? reset !== ""
+        : !/^\d+(?:\.\d+)?%$/.test(remaining) ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(reset))
     ) {
       return usageError(
         "AGY returned an unrecognized /usage format; no quota estimate was made.",
       );
     }
+    if (remaining === "disabled") continue;
     const percent = Number(remaining.slice(0, -1));
     const date = new Date(reset);
     if (
@@ -61,6 +64,8 @@ export function normalizeAgyUsage(raw: string): ProviderUsageResult {
       resetsAt: date.toISOString(),
     });
   }
+  if (!windows.length)
+    return usageError("AGY reported no active quota windows.");
   return {
     supported: true,
     usage: { status: "ok", accountEmail: null, planLabel: null, windows },

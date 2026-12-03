@@ -49,6 +49,43 @@ describe("AGY usage collection", () => {
       usage: { status: "unauthenticated" },
     });
   });
+  it("preserves measured quotas when AGY disables a limit without a reset", () => {
+    const disabled =
+      "Claude and GPT models\tFive Hour Limit Remaining\tdisabled\t\n";
+    const measured = raw
+      .replace("Five Hour Limit Remaining", "Weekly Limit Remaining")
+      .replace("81%", "0%");
+    for (const output of [measured + disabled, disabled + measured])
+      expect(normalizeAgyUsage(output)).toEqual({
+        supported: true,
+        usage: {
+          status: "ok",
+          accountEmail: null,
+          planLabel: null,
+          windows: [
+            {
+              label: "Gemini Models: Weekly limit",
+              usedPercent: 27.5,
+              resetsAt: "2027-01-01T00:00:00.000Z",
+            },
+            {
+              label: "Claude and GPT models: Weekly limit",
+              usedPercent: 100,
+              resetsAt: "2027-01-01T01:00:00.000Z",
+            },
+          ],
+        },
+      });
+    for (const invalid of [
+      disabled,
+      raw + disabled.replace("Five Hour Limit Remaining", "Unknown Limit"),
+      raw + disabled.replace("disabled\t", "disabled\t2027-01-01T00:00:00Z"),
+      raw + disabled.replace("disabled", "unknown"),
+    ])
+      expect(normalizeAgyUsage(invalid)).toMatchObject({
+        usage: { status: "error" },
+      });
+  });
   it("runs only the configured usage command with the configured environment and ignores startup diagnostics", async () => {
     await executable(
       `if (JSON.stringify(process.argv.slice(2)) !== '["--print","/usage"]' || process.env.FIXTURE_VALUE !== 'configured') process.exit(2);
