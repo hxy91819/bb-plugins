@@ -126,7 +126,7 @@ test("command and header open the same search, keyboard navigation crosses pages
       assert.deepEqual(slot.inspection.navigateCalls.at(-1), {
         method: "toThread",
         threadId: "t",
-        options: { experimental_messageSeq: 27 },
+        options: { messageSeq: 27, experimental_messageSeq: 27 },
       }),
     );
     fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
@@ -135,7 +135,7 @@ test("command and header open the same search, keyboard navigation crosses pages
       assert.deepEqual(slot.inspection.navigateCalls.at(-1), {
         method: "toThread",
         threadId: "t",
-        options: { experimental_messageSeq: 1 },
+        options: { messageSeq: 1, experimental_messageSeq: 1 },
       }),
     );
     assert.equal(calls.at(-1)?.offset, 25);
@@ -193,7 +193,7 @@ test("late results cannot replace a newer query or navigate to an old message", 
       assert.deepEqual(slot.inspection.navigateCalls.at(-1), {
         method: "toThread",
         threadId: "t",
-        options: { experimental_messageSeq: 100 },
+        options: { messageSeq: 100, experimental_messageSeq: 100 },
       }),
     );
     fireEvent.keyDown(field, { key: "Enter" });

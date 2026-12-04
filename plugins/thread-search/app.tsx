@@ -170,7 +170,10 @@ function SearchPanel({ threadId }: PluginThreadPanelProps) {
     const navigationKey = JSON.stringify([key, active, navigationRequest]);
     if (match && lastNavigation.current !== navigationKey) {
       lastNavigation.current = navigationKey;
-      const options = { experimental_messageSeq: match.sourceSeq };
+      const options = {
+        messageSeq: match.sourceSeq,
+        experimental_messageSeq: match.sourceSeq,
+      };
       navigate.toThread(threadId, options);
     }
   }, [data, active, offset, navigate, threadId, key, navigationRequest]);

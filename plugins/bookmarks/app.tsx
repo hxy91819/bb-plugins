@@ -70,7 +70,11 @@ function BookmarkRow({
     }
   };
   const open = () => {
-    const options = { split: false, experimental_messageSeq: bookmark.messageSeq };
+    const options = {
+      split: false,
+      messageSeq: bookmark.messageSeq,
+      experimental_messageSeq: bookmark.messageSeq,
+    };
     try {
       navigate.toThread(bookmark.threadId, options);
     } catch {

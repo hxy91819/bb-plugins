@@ -109,7 +109,7 @@ test("面板默认仅当前项目、当前会话优先；取消过滤按项目�
     await slot.findByText("1 bookmark");
     fireEvent.click(slot.getByRole("button", { name: "Open bookmark: 会话 foreign" }));
     assert.deepEqual(slot.inspection.navigateCalls.at(-1), {
-      method: "toThread", threadId: "foreign", options: { split: false, experimental_messageSeq: 41 },
+      method: "toThread", threadId: "foreign", options: { split: false, messageSeq: 41, experimental_messageSeq: 41 },
     });
     const added = bookmark("new-target", "current");
     globalThis.fetch = async () => { rows.unshift(added); return Response.json({ ok: true, result: added }); };

@@ -8,7 +8,7 @@
 bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin thread-search
 ```
 
-需要 BB fork 的 `feature/thread-content-search`（`threads.experimental_searchMessages`）和既有 `feature/thread-message-navigation`。构建仍使用集合固定的 SDK tarball；运行时检测新增搜索方法并验证返回值，旧宿主明确显示缺少的能力，不将部分结果当作完整搜索。
+需要 BB fork 的 `feature/thread-content-search`（`threads.experimental_searchMessages`）和宿主的消息定位能力（BB 0.51.0 的 `messageSeq` 或旧 fork 的 `experimental_messageSeq`）。构建仍使用集合固定的 SDK tarball；运行时检测新增搜索方法并验证返回值，旧宿主明确显示缺少的能力，不将部分结果当作完整搜索。
 
 ## 使用
 
