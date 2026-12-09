@@ -86,6 +86,35 @@ describe("AGY usage collection", () => {
         usage: { status: "error" },
       });
   });
+  it("accepts unused active windows without a reset timestamp, fractional ISO resets, blank lines, and non-table preamble lines", () => {
+    const withEmptyResetAndNoise = [
+      "Notice: update available",
+      "",
+      "Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-13T01:17:15.250Z",
+      "",
+      "Claude and GPT models\tFive Hour Limit Remaining\t100%\t",
+    ].join("\n");
+    expect(normalizeAgyUsage(withEmptyResetAndNoise)).toEqual({
+      supported: true,
+      usage: {
+        status: "ok",
+        accountEmail: null,
+        planLabel: null,
+        windows: [
+          {
+            label: "Gemini Models: Weekly limit",
+            usedPercent: 18,
+            resetsAt: "2026-12-13T01:17:15.250Z",
+          },
+          {
+            label: "Claude and GPT models: 5-hour limit",
+            usedPercent: 0,
+            resetsAt: null,
+          },
+        ],
+      },
+    });
+  });
   it("runs only the configured usage command with the configured environment and ignores startup diagnostics", async () => {
     await executable(
       `if (JSON.stringify(process.argv.slice(2)) !== '["--print","/usage"]' || process.env.FIXTURE_VALUE !== 'configured') process.exit(2);

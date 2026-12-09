@@ -20,6 +20,51 @@ export interface QueryOptions {
   env?: Record<string, string>;
 }
 
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
+
+function normalizeAgyMetricLabel(metric: string): string | null {
+  const normalized = metric.toLowerCase();
+  if (normalized === "weekly limit remaining") return "Weekly limit";
+  if (
+    normalized === "five hour limit remaining" ||
+    normalized === "5-hour limit remaining"
+  )
+    return "5-hour limit";
+  if (normalized === "daily limit remaining") return "Daily limit";
+  return null;
+}
+
+function parseStrictIsoReset(value: string): string | null {
+  const match = ISO_TIMESTAMP_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  )
+    return null;
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  )
+    return null;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+}
+
 export function normalizeAgyUsage(raw: string): ProviderUsageResult {
   const text = stripVTControlCharacters(raw).replace(/^[\r\n]+|[\r\n]+$/g, "");
   if (/not logged in|not logged into|please log in/i.test(text))
@@ -27,43 +72,47 @@ export function normalizeAgyUsage(raw: string): ProviderUsageResult {
   if (/(?:token|session).{0,30}expired/i.test(text))
     return { supported: true, usage: { status: "expired" } };
   const windows = [];
+  let seenQuotaRow = false;
   for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || !line.includes("\t")) continue;
+    seenQuotaRow = true;
     const cols = line.split("\t").map((value) => value.trim());
     const [group, metric, remaining, reset] = cols;
+    const windowLabel = metric ? normalizeAgyMetricLabel(metric) : null;
+    const isDisabled = remaining?.toLowerCase() === "disabled";
     if (
       cols.length !== 4 ||
       !group ||
-      !["Weekly Limit Remaining", "Five Hour Limit Remaining"].includes(
-        metric,
-      ) ||
-      (remaining === "disabled"
+      !windowLabel ||
+      !remaining ||
+      (isDisabled
         ? reset !== ""
         : !/^\d+(?:\.\d+)?%$/.test(remaining) ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(reset))
+          (reset !== "" && !ISO_TIMESTAMP_RE.test(reset)))
     ) {
       return usageError(
         "AGY returned an unrecognized /usage format; no quota estimate was made.",
       );
     }
-    if (remaining === "disabled") continue;
+    if (isDisabled) continue;
     const percent = Number(remaining.slice(0, -1));
-    const date = new Date(reset);
-    if (
-      percent > 100 ||
-      !Number.isFinite(date.getTime()) ||
-      date.toISOString().replace(".000Z", "Z") !== reset
-    ) {
+    const resetsAt = reset === "" ? null : parseStrictIsoReset(reset);
+    if (percent > 100 || (reset !== "" && resetsAt === null)) {
       return usageError(
         "AGY returned invalid quota values or a reset timestamp.",
       );
     }
     // AGY 返回剩余百分比，BB 的进度条需要已用百分比。
     windows.push({
-      label: `${group}: ${metric === "Weekly Limit Remaining" ? "Weekly limit" : "5-hour limit"}`,
+      label: `${group}: ${windowLabel}`,
       usedPercent: Number((100 - percent).toFixed(10)),
-      resetsAt: date.toISOString(),
+      resetsAt,
     });
   }
+  if (!seenQuotaRow)
+    return usageError(
+      "AGY returned an unrecognized /usage format; no quota estimate was made.",
+    );
   if (!windows.length)
     return usageError("AGY reported no active quota windows.");
   return {
