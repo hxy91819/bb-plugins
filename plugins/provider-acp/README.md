@@ -73,7 +73,9 @@ the SDK's generic dialect. Its maintenance handler runs `AGY_BIN` from the launc
 `env` (default `agy`) with `--print /usage`, on the selected machine, with bounded
 output, timeout and shutdown cleanup. Explicit `disabled` quota rows with no reset
 time are omitted; measured windows stay visible, including exhausted (0% remaining)
-quotas. A response without any measured windows remains unavailable. No machine path, account or executable-agent
+quotas and unused active windows whose reset column is empty (`resetsAt: null`).
+Non-tab preamble/status lines on stdout are ignored while every tab-separated row
+remains strictly validated. A response without any measured windows remains unavailable. No machine path, account or executable-agent
 registration is embedded in the quota dashboard. If a compatibility adapter is
 needed (for example CodeBuddy's cancellation proxy), configure it as the launch
 command; keep its executable separate from display plugins.
