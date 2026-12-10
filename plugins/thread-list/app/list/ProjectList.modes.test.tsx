@@ -147,9 +147,11 @@ function makeThread(overrides: SidebarThreadOverrides = {}): SidebarThread {
 
 function MachineModeProbe({
   threads = [],
+  hosts = {},
   selectedThreadId,
 }: {
   threads?: SidebarThread[];
+  hosts?: Record<string, string>;
   selectedThreadId?: string;
 }) {
   const [collapsedSectionIds, setCollapsedSectionIds] = useAtom(
@@ -170,6 +172,9 @@ function MachineModeProbe({
   return (
     <TooltipProvider>
       <MachineModeSections
+        hostsById={
+          new Map(Object.entries(hosts).map(([id, name]) => [id, { id, name }]))
+        }
         threads={threads}
         effectivePinnedThreadIds={new Set()}
         status="ready"
@@ -231,6 +236,7 @@ function renderMachineMode(
       children: (
         <MachineModeProbe
           threads={threads}
+          hosts={hosts}
           selectedThreadId={selectedThreadId}
         />
       ),

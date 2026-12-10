@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { useAtomValue } from "jotai";
-import { sidebarThreadLifecyclesAtom } from "../preferences/atoms.js";
+import {
+  sidebarSeparateAutomationThreadsAtom,
+  sidebarThreadLifecyclesAtom,
+} from "../preferences/atoms.js";
+import { useAutomationThreadPartition } from "./automation-threads.js";
 import {
   experimental_useSidebarThreads,
   type PluginSidebarProject,
@@ -192,9 +196,17 @@ export function useSidebarData() {
   const state = experimental_useSidebarThreads({
     experimental_lifecycles: lifecycles,
   });
+  const separate = useAtomValue(sidebarSeparateAutomationThreadsAtom);
+  const { regular, automation, checkingAncestry } =
+    useAutomationThreadPartition(state.threads, separate);
   return useMemo(
-    () => ({ ...getSidebarData(state), archived: state.experimental_archived }),
-    [state],
+    () => ({
+      ...getSidebarData({ ...state, threads: regular }),
+      archived: state.experimental_archived,
+      automationThreads: separate ? automation : null,
+      checkingAncestry,
+    }),
+    [state, regular, automation, separate, checkingAncestry],
   );
 }
 

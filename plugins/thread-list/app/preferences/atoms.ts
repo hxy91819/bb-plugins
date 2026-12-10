@@ -50,6 +50,9 @@ export const sidebarContributionGroupOrderAtom = createSyncedPreferenceAtom(
 export const sidebarCollapsedContributionGroupsAtom =
   createSyncedPreferenceAtom("collapsedContributionGroups");
 
+export const sidebarSeparateAutomationThreadsAtom = createSyncedPreferenceAtom(
+  "separateAutomationThreads",
+);
 export const sidebarThreadLifecyclesAtom =
   createSyncedPreferenceAtom("threadLifecycles");
 export const sidebarShowProviderIconsAtom =

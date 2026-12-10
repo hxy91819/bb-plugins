@@ -125,11 +125,14 @@ import {
 } from "./BuiltInSidebarSection.js";
 import { ReorderableSidebarSectionOrderList } from "./ReorderableSidebarSectionOrderList.js";
 import { useSidebarModeSectionOrder } from "./useSidebarModeSectionOrder.js";
+import { AutomationThreadsSection } from "./AutomationThreadsSection.js";
+import { useSidebarThreadReveal } from "./useSidebarThreadReveal.js";
 import { useReadStatusGrouping } from "./useReadStatusGrouping.js";
 import { haveSameOrder } from "../model/stored-order.js";
 import {
   useSidebarData,
   useSidebarMachineHosts,
+  type SidebarHost,
   type SidebarProject,
 } from "../model/use-sidebar-data.js";
 
@@ -994,6 +997,7 @@ function MachineSidebarSection({
 }
 
 export function MachineModeSections({
+  hostsById,
   collapsedEnvironmentIds,
   collapsedSectionIds,
   collapsedThreadIds,
@@ -1017,11 +1021,12 @@ export function MachineModeSections({
   status,
   threads,
   threadsSection,
-}: MachineModeSectionsProps) {
+}: MachineModeSectionsProps & {
+  hostsById: ReadonlyMap<string, SidebarHost>;
+}) {
   const groupThreadsByEnvironment = useAtomValue(
     sidebarGroupThreadsByEnvironmentAtom,
   );
-  const { hostsById } = useSidebarData();
   const hosts = useSidebarMachineHosts(hostsById);
   const [collapsedMachineKeyList, setCollapsedMachineKeyList] = useAtom(
     sidebarCollapsedMachinesAtom,
@@ -1451,14 +1456,28 @@ function ProjectListComponent({
 }: ProjectListProps) {
   const sdk = useSdk();
   const navigate = useBbNavigate();
-  const { status, sections, projects, personalProject, archived } =
-    useSidebarData();
+  const {
+    status,
+    sections,
+    projects,
+    personalProject,
+    hostsById,
+    archived,
+    automationThreads,
+    checkingAncestry,
+  } = useSidebarData();
   const personalProjectId = personalProject?.id ?? null;
   const threads = useMemo<SidebarThread[]>(
     () => projects.flatMap((project) => project.threads),
     [projects],
   );
   const preferencesReady = usePreferencesReady();
+  useSidebarThreadReveal({
+    threads,
+    threadsReady: status === "ready",
+    preferencesReady,
+    personalProjectId,
+  });
   const threadListStatus = toThreadListStatus(status);
   const selectedThreadId = activeThreadId ?? undefined;
   const [isPinnedReorderPending, setIsPinnedReorderPending] = useState(false);
@@ -1943,6 +1962,7 @@ function ProjectListComponent({
             }
             renderMachine={() => (
               <MachineModeSections
+                hostsById={hostsById}
                 threads={threads}
                 effectivePinnedThreadIds={
                   pinnedSidebarState.effectivePinnedThreadIds
@@ -2031,6 +2051,22 @@ function ProjectListComponent({
               />
             )}
           />
+          {checkingAncestry && (
+            <div
+              role="status"
+              className="px-4 py-1 text-ui-xs text-muted-foreground"
+            >
+              Checking thread ancestry…
+            </div>
+          )}
+          {automationThreads !== null && (
+            <AutomationThreadsSection
+              threads={automationThreads}
+              projects={projects}
+              activeThreadId={activeThreadId}
+              onNavigate={onProjectSelect}
+            />
+          )}
           {archived !== null && (
             <>
               {status === "ready" && archived.status !== "ready" && (

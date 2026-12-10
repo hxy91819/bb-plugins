@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -8,7 +9,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PluginThreadListProps } from "@get-bb/plugin-sdk/app";
+import {
+  definePluginApp,
+  type PluginThreadListProps,
+} from "@get-bb/plugin-sdk/app";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import {
   loadPluginApp,
   renderSlot,
@@ -103,6 +108,61 @@ const THREADS = [
   }),
 ];
 
+const CONTINUED_THREAD = makeSidebarThread({
+  id: "thr_continued",
+  projectId: "proj_app",
+  title: "Automation: existing user thread",
+  lastReadAt: 300,
+});
+const AUTOMATION_ROOT = makeSidebarThread({
+  id: "thr_scheduled",
+  projectId: "proj_app",
+  title: "Scheduled run",
+  originPluginId: "automations",
+  pinnedAt: 35,
+  sectionId: "sec_review",
+  latestAttentionAt: 20,
+});
+const AUTOMATION_GRANDCHILD = makeSidebarThread({
+  id: "thr_grandchild",
+  projectId: "proj_web",
+  title: "Grandchild run",
+  parentThreadId: "thr_child_run",
+  runtimeStatus: "active",
+  latestAttentionAt: 40,
+});
+const AUTOMATION_CHILD = makeSidebarThread({
+  id: "thr_child_run",
+  projectId: "proj_app",
+  title: "Child run",
+  parentThreadId: "thr_hidden",
+  runtimeStatus: "error",
+  latestAttentionAt: 30,
+  lastReadAt: 30,
+});
+const AUTOMATION_FIXTURES = [
+  CONTINUED_THREAD,
+  AUTOMATION_GRANDCHILD,
+  AUTOMATION_CHILD,
+  makeSidebarThread({
+    id: "thr_hidden",
+    projectId: "proj_app",
+    title: "Hidden automation helper",
+    parentThreadId: AUTOMATION_ROOT.id,
+    isHidden: true,
+    latestAttentionAt: 60,
+  }),
+  AUTOMATION_ROOT,
+];
+
+function automationSidebarFixture(): RenderSlotOptions["sidebarThreads"] {
+  return {
+    projects: PROJECTS,
+    sections: SECTIONS,
+    threads: [...THREADS, ...AUTOMATION_FIXTURES],
+  };
+}
+
 function props(): PluginThreadListProps {
   return {
     activeThreadId: null,
@@ -116,21 +176,30 @@ function props(): PluginThreadListProps {
 function renderList(
   preferences: Partial<PreferenceValues>,
   options: RenderSlotOptions = {},
+  activeThreadId: string | null = null,
 ) {
-  return renderSlot(registration, props(), {
-    sidebarThreads: {
-      projects: PROJECTS,
-      sections: SECTIONS,
-      threads: THREADS,
+  return renderSlot(
+    registration,
+    { ...props(), activeThreadId },
+    {
+      sidebarThreads: {
+        projects: PROJECTS,
+        sections: SECTIONS,
+        threads: THREADS,
+      },
+      rpc: {
+        listPreferences: () => ({
+          preferences: { ...defaultPreferences(), ...preferences },
+        }),
+        setPreference: (input: unknown) => input,
+      },
+      ...options,
+      sdk: {
+        ...options.sdk,
+        threads: { list: async () => [], ...options.sdk?.threads },
+      },
     },
-    rpc: {
-      listPreferences: () => ({
-        preferences: { ...defaultPreferences(), ...preferences },
-      }),
-      setPreference: (input: unknown) => input,
-    },
-    ...options,
-  });
+  );
 }
 
 function sectionHeaders(): string[] {
@@ -154,6 +223,362 @@ afterEach(() => {
 });
 
 describe("thread-list plugin", () => {
+  it.each([
+    { organizationMode: "project" },
+    { organizationMode: "machine" },
+    { organizationMode: "chronological" },
+    { organizationMode: "chronological", groupByReadStatus: true },
+    { organizationMode: "fixture/owner" },
+  ] as const)(
+    "separates automation runs from the main list with %o",
+    async (preferences) => {
+      setPreferencesMirrorStorageForTest(null);
+      const adapter = await loadPluginApp(
+        definePluginApp((plugin) => {
+          plugin.slots.experimental_threadListGrouping({
+            id: "owner",
+            title: "By owner",
+            projection: () => ({
+              status: "ready",
+              group: { key: "owner", label: "Owner" },
+            }),
+          });
+        }),
+      );
+      const { inspection } = renderList(preferences, {
+        sidebarThreads: automationSidebarFixture(),
+        experimental_threadListPlugins: [
+          { pluginId: "fixture", registrations: adapter },
+        ],
+      });
+
+      const entry = await screen.findByRole("button", {
+        name: "Automation threads 2 unread",
+      });
+      expect(entry.getAttribute("aria-expanded")).toBe("false");
+      expect(threadIds()).toContain(CONTINUED_THREAD.id);
+      expect(threadIds()).toContain("thr_pinned");
+      if (preferences.organizationMode === "fixture/owner") {
+        expect(screen.getByTitle("Owner")).not.toBeNull();
+      }
+      const automationTitles = [
+        "Grandchild run",
+        "Child run",
+        AUTOMATION_ROOT.displayTitle,
+        "Hidden automation helper",
+      ];
+      for (const title of automationTitles) {
+        expect(screen.queryByText(title, { exact: true })).toBeNull();
+      }
+
+      fireEvent.click(entry);
+      const section = entry.closest("section")!;
+      const links = within(section).getAllByRole("link");
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([
+        "/projects/proj_web/threads/thr_grandchild",
+        "/projects/proj_app/threads/thr_child_run",
+        AUTOMATION_ROOT.href,
+      ]);
+      expect(links[0].textContent).toContain("Grandchild runWebRunning");
+      expect(links[1].textContent).toContain("Child runAppFailed");
+      expect(threadIds()).not.toContain(AUTOMATION_ROOT.id);
+      fireEvent.click(links[0]);
+      expect(inspection.navigateCalls).toContainEqual({
+        method: "toThread",
+        threadId: "thr_grandchild",
+      });
+    },
+  );
+
+  it("removes the unread completion indicator from a regular collapsed group and restores it when separation is turned off", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const readPin = makeSidebarThread({
+      id: "thr_read_pin",
+      projectId: "proj_app",
+      title: "Read pinned thread",
+      pinnedAt: 1,
+      lastReadAt: 100,
+    });
+    const { rpcCalls } = renderList(
+      { collapsedSections: ["pinned"] },
+      {
+        sidebarThreads: {
+          projects: PROJECTS,
+          threads: [
+            readPin,
+            CONTINUED_THREAD,
+            AUTOMATION_ROOT,
+            {
+              ...AUTOMATION_CHILD,
+              parentThreadId: AUTOMATION_ROOT.id,
+              runtimeStatus: "idle",
+            },
+            { ...AUTOMATION_GRANDCHILD, runtimeStatus: "idle" },
+          ],
+        },
+      },
+    );
+
+    const entry = await screen.findByRole("button", {
+      name: "Automation threads 2 unread",
+    });
+    const pinned = screen
+      .getByTitle("Pinned")
+      .closest<HTMLElement>("[data-sidebar-sticky-group]")!;
+    const completion = () =>
+      pinned.querySelector('[data-thread-status-glyph="unread-success"]');
+    expect(completion()).toBeNull();
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: /^Pinned actions/ }),
+      {
+        button: 0,
+        pointerType: "mouse",
+      },
+    );
+    fireEvent.keyDown(
+      await screen.findByRole("menuitem", { name: "Organize" }),
+      { key: "ArrowRight" },
+    );
+    const toggle = await screen.findByRole("menuitemcheckbox", {
+      name: "Separate automation threads",
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(entry.isConnected).toBe(false));
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await waitFor(() =>
+      expect(rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "setPreference",
+          input: { key: "separateAutomationThreads", value: false },
+        }),
+      ),
+    );
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    const collapse = within(pinned).queryByRole("button", {
+      name: "Collapse Pinned section",
+    });
+    if (collapse) fireEvent.click(collapse);
+    expect(completion()).not.toBeNull();
+    fireEvent.click(
+      within(pinned).getByRole("button", {
+        name: "Expand Pinned section",
+      }),
+    );
+    expect(
+      await screen.findByText(AUTOMATION_ROOT.displayTitle),
+    ).not.toBeNull();
+    expect(screen.getByText(AUTOMATION_CHILD.displayTitle)).not.toBeNull();
+    expect(screen.getByText(AUTOMATION_GRANDCHILD.displayTitle)).not.toBeNull();
+    expect(screen.getByText("Read pinned thread")).not.toBeNull();
+    expect(screen.getByText(CONTINUED_THREAD.displayTitle)).not.toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Automation threads/ }),
+    ).toBeNull();
+  });
+
+  it("classifies a thread through missing archived ancestors without rendering them or flashing the child in the main list", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const child = makeSidebarThread({
+      id: "thr_visible",
+      projectId: "proj_app",
+      title: "Visible descendant",
+      parentThreadId: "thr_archived_middle",
+    });
+    const archived = makeSidebarThread({
+      id: "thr_archived",
+      projectId: "proj_app",
+      title: "Archived automation in this page",
+      originPluginId: "automations",
+      archivedAt: 500,
+    });
+    const hidden = makeSidebarThread({
+      id: "thr_archived_hidden",
+      projectId: "proj_app",
+      title: "Hidden archived automation",
+      originPluginId: "automations",
+      archivedAt: 400,
+      isHidden: true,
+    });
+    let resolveRoot!: (row: ReturnType<typeof makeThreadResponse>) => void;
+    const pendingRoot = new Promise<ReturnType<typeof makeThreadResponse>>(
+      (resolve) => {
+        resolveRoot = resolve;
+      },
+    );
+    renderList(
+      { threadLifecycles: ["active", "archived"] },
+      {
+        sidebarThreads: {
+          projects: PROJECTS,
+          threads: [archived, child, hidden, CONTINUED_THREAD],
+          experimental_archived: {
+            status: "ready",
+            hasNextPage: true,
+            isFetchingNextPage: false,
+            isFetchNextPageError: false,
+            fetchNextPage: vi.fn(),
+          },
+        },
+        sdk: {
+          threads: {
+            get: async ({ threadId }) =>
+              threadId === "thr_archived_middle"
+                ? makeThreadResponse({
+                    id: threadId,
+                    archivedAt: 400,
+                    parentThreadId: "thr_archived_root",
+                  })
+                : pendingRoot,
+          },
+        },
+      },
+    );
+    const entry = await screen.findByRole("button", {
+      name: "Automation threads",
+    });
+    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+    fireEvent.click(entry);
+    const section = entry.closest("section")!;
+    expect(within(section).getAllByRole("link")).toHaveLength(1);
+    expect(within(section).getByText("Archived · Idle")).not.toBeNull();
+    await act(async () =>
+      resolveRoot(
+        makeThreadResponse({
+          id: "thr_archived_root",
+          archivedAt: 400,
+          originPluginId: "automations",
+        }),
+      ),
+    );
+    expect(await within(section).findByText(child.displayTitle)).not.toBeNull();
+    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+    expect(entry.getAttribute("aria-label")).toBe(
+      "Automation threads 1 unread",
+    );
+    expect(
+      screen.getByRole("button", { name: "Load more archived threads" }),
+    ).not.toBeNull();
+  });
+
+  it("reveals a directly opened automation thread and still allows the group to be collapsed", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    renderList(
+      {},
+      { sidebarThreads: automationSidebarFixture() },
+      AUTOMATION_GRANDCHILD.id,
+    );
+
+    const selected = await screen.findByRole("link", {
+      name: /Grandchild run/,
+    });
+    expect(selected.getAttribute("aria-current")).toBe("page");
+    const entry = screen.getByRole("button", {
+      name: "Automation threads 2 unread",
+    });
+    expect(entry.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(entry);
+    expect(screen.queryByRole("link", { name: /Grandchild run/ })).toBeNull();
+    expect(entry.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("retries a transient ancestry lookup failure without flashing the automation descendant in the main list", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const child = makeSidebarThread({
+      id: "thr_retry_child",
+      projectId: "proj_app",
+      title: "Automation child after retry",
+      parentThreadId: "thr_retry_root",
+    });
+    const root = makeThreadResponse({
+      id: "thr_retry_root",
+      archivedAt: 400,
+      originPluginId: "automations",
+    });
+    const get = vi
+      .fn(async () => root)
+      .mockRejectedValueOnce(new Error("Network unavailable"));
+    renderList(
+      {},
+      {
+        sidebarThreads: {
+          projects: PROJECTS,
+          threads: [child, CONTINUED_THREAD],
+        },
+        sdk: { threads: { get } },
+      },
+    );
+
+    const checking = await screen.findByText("Checking thread ancestry…");
+    expect(checking.getAttribute("role")).toBe("status");
+    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+    const entry = screen.getByRole("button", { name: "Automation threads" });
+    fireEvent.click(entry);
+    const section = entry.closest("section")!;
+    expect(
+      await within(section).findByText(
+        child.displayTitle,
+        {},
+        { timeout: 3500 },
+      ),
+    ).not.toBeNull();
+    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+    expect(screen.queryByText("Checking thread ancestry…")).toBeNull();
+  });
+
+  it.each([false, true])(
+    "restores a regular thread to the main list after checking a missing parent (deleted: %s)",
+    async (deleted) => {
+      setPreferencesMirrorStorageForTest(null);
+      const child = makeSidebarThread({
+        id: "thr_regular_child",
+        projectId: "proj_app",
+        title: "Ordinary child with an unloaded parent",
+        parentThreadId: "thr_regular_parent",
+      });
+      let resolve!: () => void;
+      const parentReady = new Promise<void>((done) => {
+        resolve = done;
+      });
+      renderList(
+        {},
+        {
+          sidebarThreads: {
+            projects: PROJECTS,
+            threads: [child, CONTINUED_THREAD],
+          },
+          sdk: {
+            threads: {
+              get: async ({ threadId }) => {
+                await parentReady;
+                if (deleted)
+                  throw Object.assign(new Error("Thread not found"), {
+                    code: "thread_not_found",
+                  });
+                return makeThreadResponse({ id: threadId, archivedAt: 400 });
+              },
+            },
+          },
+        },
+      );
+
+      expect(
+        (await screen.findByText("Checking thread ancestry…")).getAttribute(
+          "role",
+        ),
+      ).toBe("status");
+      expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+      await act(async () => resolve());
+      expect(await screen.findByText(child.displayTitle)).not.toBeNull();
+      expect(threadIds()).toContain(child.id);
+      expect(screen.queryByText("Checking thread ancestry…")).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Automation threads" }),
+      ).not.toBeNull();
+    },
+  );
+
   it("shows the navigation skeleton until preferences load", () => {
     setPreferencesMirrorStorageForTest(null);
     renderSlot(registration, props(), {

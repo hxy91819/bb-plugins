@@ -19,7 +19,6 @@ import {
   buildContributionGroupKey,
   type OrganizationMode as SidebarOrganizationMode,
 } from "../../shared/preferences.js";
-import { useSidebarData } from "../model/use-sidebar-data.js";
 import {
   collapsedEnvironmentIdsAtom,
   collapsedProjectIdsAtom,
@@ -29,7 +28,6 @@ import {
   sidebarOrganizationModeAtom,
   sidebarCollapsedContributionGroupsAtom,
 } from "../preferences/atoms.js";
-import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import { useExpandThreadAncestors } from "./useReadStatusGrouping.js";
 
 interface ThreadSidebarExpansionArgs {
@@ -97,20 +95,13 @@ export function getThreadSidebarExpansion({
   return { projectId: sidebarProjectId };
 }
 
-export function useSidebarThreadReveal(): void {
+export function useSidebarThreadReveal(
+  inputs: Omit<SidebarThreadRevealInputs, "selectedThreadId">,
+): void {
   const { threadId: routedThreadId } = useBbContext();
-  const { status, projects, personalProject } = useSidebarData();
-  const preferencesReady = usePreferencesReady();
-  const threads = useMemo<SidebarThread[]>(
-    () => projects.flatMap((project) => project.threads),
-    [projects],
-  );
   useSidebarThreadRevealCore({
+    ...inputs,
     selectedThreadId: routedThreadId ?? undefined,
-    threads,
-    threadsReady: status === "ready",
-    preferencesReady,
-    personalProjectId: personalProject?.id ?? null,
   });
 }
 

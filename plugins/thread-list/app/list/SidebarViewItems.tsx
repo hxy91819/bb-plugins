@@ -24,6 +24,7 @@ import {
   sidebarGroupThreadsByEnvironmentAtom,
   sidebarEnvironmentGroupingAtom,
   sidebarGroupByReadStatusAtom,
+  sidebarSeparateAutomationThreadsAtom,
   sidebarShowProviderIconsAtom,
 } from "../preferences/atoms.js";
 
@@ -147,6 +148,9 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
   const [savedDirection, setDirection] = useAtom(sidebarSortDirectionAtom);
   const setEnvironmentGrouping = useSetAtom(sidebarEnvironmentGroupingAtom);
   const groupByEnvironment = useAtomValue(sidebarGroupThreadsByEnvironmentAtom);
+  const [separateAutomationThreads, setSeparateAutomationThreads] = useAtom(
+    sidebarSeparateAutomationThreadsAtom,
+  );
   const [groupByReadStatus, setGroupByReadStatus] = useAtom(
     sidebarGroupByReadStatusAtom,
   );
@@ -245,6 +249,21 @@ function SidebarViewItems({ page }: { page: SidebarViewPage }) {
             By read status
             <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
               {groupByReadStatus && <Icon name="Check" className="size-4" />}
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            role="menuitemcheckbox"
+            aria-checked={separateAutomationThreads}
+            onSelect={(event) => {
+              event.preventDefault();
+              setSeparateAutomationThreads(!separateAutomationThreads);
+            }}
+          >
+            Separate automation threads
+            <span className="ml-auto inline-flex size-4 shrink-0 items-center justify-center">
+              {separateAutomationThreads && (
+                <Icon name="Check" className="size-4" />
+              )}
             </span>
           </DropdownMenuItem>
         </DropdownMenuGroup>

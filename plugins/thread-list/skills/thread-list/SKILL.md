@@ -6,7 +6,7 @@ description: "Inspect or change the sidebar thread list's layout preferences: or
 # Thread list preferences
 
 The Thread list plugin owns the sidebar's layout state. Read it with
-`bb thread-list-extras prefs list --json`; keys are `showProviderIcons`, `threadLifecycles`, `organizationMode`,
+`bb thread-list-extras prefs list --json`; keys are `showProviderIcons`, `separateAutomationThreads`, `threadLifecycles`, `organizationMode`,
 `environmentGrouping`, `groupByReadStatus`, `chronologicalSort`, `dateGrouping`, `sortDirection`, `sectionOrder`,
 `manualSectionOrder`, `machineSectionOrder`, `contributionGroupOrder`, `hiddenGroups` (including the
 built-in `threads` group), `rowActions`,
@@ -63,6 +63,11 @@ defaults to `false`; use `bb thread-list-extras prefs set groupByReadStatus true
 turn it on. Parents start collapsed while it is on, without changing
 `collapsedThreads`, and `environmentGrouping` is ignored. The open thread keeps
 its place until another thread is opened.
+
+Organize → Groups → Separate automation threads puts automation-created threads
+and their descendants in a collapsed Automation threads group at the bottom of
+the sidebar. `separateAutomationThreads` defaults to `true`. Use
+`bb thread-list-extras prefs set separateAutomationThreads false` to restore the combined list.
 
 New threads inherit the sidebar group where creation was invoked. Pinned
 creates pinned threads; custom sections supply their section; project, machine,

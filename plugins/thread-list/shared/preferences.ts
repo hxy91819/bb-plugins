@@ -150,6 +150,12 @@ export const preferenceDefinitions = {
     "Show date groups in Custom's Threads section when sorted by updated or created time.",
     null,
   ),
+  separateAutomationThreads: definePreference(
+    z.boolean(),
+    true,
+    "Show automation threads and their descendants separately from the main list.",
+    null,
+  ),
   threadLifecycles: definePreference(
     z
       .array(z.enum(["active", "archived"]))

@@ -6,7 +6,6 @@ import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compa
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PreferencesSync } from "./app/preferences/PreferencesSync.js";
 import { ProjectList } from "./app/list/ProjectList.js";
-import { useSidebarThreadReveal } from "./app/list/useSidebarThreadReveal.js";
 import { SideChatsSync, SideChatsPanel } from "./app/model/side-chats.js";
 import { moveThreadAction } from "./app/rows/moveThreadAction.js";
 
@@ -15,7 +14,6 @@ function ThreadList({
   isCompactViewport,
   onNavigate,
 }: PluginThreadListProps) {
-  useSidebarThreadReveal();
   return (
     <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
       <TooltipProvider>
