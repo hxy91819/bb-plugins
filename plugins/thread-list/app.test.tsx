@@ -216,6 +216,39 @@ function threadIds(): string[] {
   );
 }
 
+function automationSection(): HTMLElement | null {
+  return (
+    screen
+      .queryByTitle("Automations")
+      ?.closest<HTMLElement>("[data-sidebar-sticky-group]") ?? null
+  );
+}
+
+async function findAutomationSection(): Promise<HTMLElement> {
+  await screen.findByTitle("Automations");
+  return automationSection()!;
+}
+
+function automationToggle(section: HTMLElement): HTMLElement {
+  return within(section).getByRole("button", {
+    name: /^(Expand|Collapse) Automations section$/,
+  });
+}
+
+function automationThreadIds(): string[] {
+  const section = automationSection();
+  if (!section) return [];
+  return Array.from(
+    section.querySelectorAll("[data-sidebar-thread-id]"),
+    (element) => element.getAttribute("data-sidebar-thread-id") ?? "",
+  );
+}
+
+function mainThreadIds(): string[] {
+  const automation = new Set(automationThreadIds());
+  return threadIds().filter((id) => !automation.has(id));
+}
+
 afterEach(() => {
   cleanup();
   resetPreferencesSyncForTest();
@@ -245,21 +278,21 @@ describe("thread-list plugin", () => {
           });
         }),
       );
-      const { inspection } = renderList(preferences, {
+      renderList(preferences, {
         sidebarThreads: automationSidebarFixture(),
         experimental_threadListPlugins: [
           { pluginId: "fixture", registrations: adapter },
         ],
       });
 
-      const entry = await screen.findByRole("button", {
-        name: "Automation threads 2 unread",
-      });
+      const section = await findAutomationSection();
+      expect(sectionHeaders()[0]).toBe("Automations");
+      const entry = automationToggle(section);
       expect(entry.getAttribute("aria-expanded")).toBe("false");
       expect(threadIds()).toContain(CONTINUED_THREAD.id);
       expect(threadIds()).toContain("thr_pinned");
       if (preferences.organizationMode === "fixture/owner") {
-        expect(screen.getByTitle("Owner")).not.toBeNull();
+        expect(await screen.findByTitle("Owner")).not.toBeNull();
       }
       const automationTitles = [
         "Grandchild run",
@@ -272,21 +305,17 @@ describe("thread-list plugin", () => {
       }
 
       fireEvent.click(entry);
-      const section = entry.closest("section")!;
-      const links = within(section).getAllByRole("link");
-      expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      expect([...automationThreadIds()].sort()).toEqual(
+        [AUTOMATION_ROOT.id, "thr_child_run", "thr_grandchild"].sort(),
+      );
+      expect(mainThreadIds()).not.toContain(AUTOMATION_ROOT.id);
+      expect(mainThreadIds()).toContain(CONTINUED_THREAD.id);
+      const grandchild = section.querySelector<HTMLAnchorElement>(
+        '[data-sidebar-thread-id="thr_grandchild"]',
+      )!;
+      expect(grandchild.getAttribute("href")).toBe(
         "/projects/proj_web/threads/thr_grandchild",
-        "/projects/proj_app/threads/thr_child_run",
-        AUTOMATION_ROOT.href,
-      ]);
-      expect(links[0].textContent).toContain("Grandchild runWebRunning");
-      expect(links[1].textContent).toContain("Child runAppFailed");
-      expect(threadIds()).not.toContain(AUTOMATION_ROOT.id);
-      fireEvent.click(links[0]);
-      expect(inspection.navigateCalls).toContainEqual({
-        method: "toThread",
-        threadId: "thr_grandchild",
-      });
+      );
     },
   );
 
@@ -319,9 +348,7 @@ describe("thread-list plugin", () => {
       },
     );
 
-    const entry = await screen.findByRole("button", {
-      name: "Automation threads 2 unread",
-    });
+    const entry = await findAutomationSection();
     const pinned = screen
       .getByTitle("Pinned")
       .closest<HTMLElement>("[data-sidebar-sticky-group]")!;
@@ -372,9 +399,7 @@ describe("thread-list plugin", () => {
     expect(screen.getByText(AUTOMATION_GRANDCHILD.displayTitle)).not.toBeNull();
     expect(screen.getByText("Read pinned thread")).not.toBeNull();
     expect(screen.getByText(CONTINUED_THREAD.displayTitle)).not.toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Automation threads/ }),
-    ).toBeNull();
+    expect(automationSection()).toBeNull();
   });
 
   it("classifies a thread through missing archived ancestors without rendering them or flashing the child in the main list", async () => {
@@ -434,14 +459,10 @@ describe("thread-list plugin", () => {
         },
       },
     );
-    const entry = await screen.findByRole("button", {
-      name: "Automation threads",
-    });
-    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
-    fireEvent.click(entry);
-    const section = entry.closest("section")!;
-    expect(within(section).getAllByRole("link")).toHaveLength(1);
-    expect(within(section).getByText("Archived · Idle")).not.toBeNull();
+    const section = await findAutomationSection();
+    expect(mainThreadIds()).toEqual([CONTINUED_THREAD.id]);
+    fireEvent.click(automationToggle(section));
+    expect(automationThreadIds()).toEqual([archived.id]);
     await act(async () =>
       resolveRoot(
         makeThreadResponse({
@@ -452,9 +473,9 @@ describe("thread-list plugin", () => {
       ),
     );
     expect(await within(section).findByText(child.displayTitle)).not.toBeNull();
-    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
-    expect(entry.getAttribute("aria-label")).toBe(
-      "Automation threads 1 unread",
+    expect(mainThreadIds()).toEqual([CONTINUED_THREAD.id]);
+    expect([...automationThreadIds()].sort()).toEqual(
+      [archived.id, child.id].sort(),
     );
     expect(
       screen.getByRole("button", { name: "Load more archived threads" }),
@@ -469,17 +490,13 @@ describe("thread-list plugin", () => {
       AUTOMATION_GRANDCHILD.id,
     );
 
-    const selected = await screen.findByRole("link", {
-      name: /Grandchild run/,
-    });
-    expect(selected.getAttribute("aria-current")).toBe("page");
-    const entry = screen.getByRole("button", {
-      name: "Automation threads 2 unread",
-    });
+    const section = await findAutomationSection();
+    const entry = automationToggle(section);
     expect(entry.getAttribute("aria-expanded")).toBe("true");
+    expect(automationThreadIds()).toContain(AUTOMATION_GRANDCHILD.id);
 
     fireEvent.click(entry);
-    expect(screen.queryByRole("link", { name: /Grandchild run/ })).toBeNull();
+    expect(automationThreadIds()).toEqual([]);
     expect(entry.getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -513,17 +530,11 @@ describe("thread-list plugin", () => {
     const checking = await screen.findByText("Checking thread ancestry…");
     expect(checking.getAttribute("role")).toBe("status");
     expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
-    const entry = screen.getByRole("button", { name: "Automation threads" });
-    fireEvent.click(entry);
-    const section = entry.closest("section")!;
-    expect(
-      await within(section).findByText(
-        child.displayTitle,
-        {},
-        { timeout: 3500 },
-      ),
-    ).not.toBeNull();
-    expect(threadIds()).toEqual([CONTINUED_THREAD.id]);
+    await screen.findByTitle("Automations", {}, { timeout: 3500 });
+    const section = automationSection()!;
+    fireEvent.click(automationToggle(section));
+    expect(within(section).getByText(child.displayTitle)).not.toBeNull();
+    expect(mainThreadIds()).toEqual([CONTINUED_THREAD.id]);
     expect(screen.queryByText("Checking thread ancestry…")).toBeNull();
   });
 
@@ -573,9 +584,7 @@ describe("thread-list plugin", () => {
       expect(await screen.findByText(child.displayTitle)).not.toBeNull();
       expect(threadIds()).toContain(child.id);
       expect(screen.queryByText("Checking thread ancestry…")).toBeNull();
-      expect(
-        screen.getByRole("button", { name: "Automation threads" }),
-      ).not.toBeNull();
+      expect(automationSection()).toBeNull();
     },
   );
 

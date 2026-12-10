@@ -1929,9 +1929,13 @@ function ProjectListComponent({
           {automationThreads !== null && (
             <AutomationThreadsSection
               threads={automationThreads}
-              projects={projects}
-              activeThreadId={activeThreadId}
-              onNavigate={onProjectSelect}
+              compareThreads={sidebarThreadComparator}
+              selectedThreadId={selectedThreadId}
+              collapsedThreadIds={collapsedThreadIds}
+              collapsedEnvironmentIds={collapsedEnvironmentIds}
+              onProjectSelect={onProjectSelect}
+              onToggleThreadCollapsed={toggleThreadCollapsed}
+              onToggleEnvironmentCollapsed={toggleEnvironmentCollapsed}
             />
           )}
           {checkingAncestry && (
