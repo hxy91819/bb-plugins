@@ -1926,6 +1926,22 @@ function ProjectListComponent({
               Grouping unavailable; showing Custom. Your selection is saved.
             </div>
           ) : null}
+          {automationThreads !== null && (
+            <AutomationThreadsSection
+              threads={automationThreads}
+              projects={projects}
+              activeThreadId={activeThreadId}
+              onNavigate={onProjectSelect}
+            />
+          )}
+          {checkingAncestry && (
+            <div
+              role="status"
+              className="px-4 py-1 text-ui-xs text-muted-foreground"
+            >
+              Checking thread ancestry…
+            </div>
+          )}
           <ActiveSidebarModeSections
             mode={effectiveMode}
             renderContribution={() =>
@@ -2051,22 +2067,6 @@ function ProjectListComponent({
               />
             )}
           />
-          {checkingAncestry && (
-            <div
-              role="status"
-              className="px-4 py-1 text-ui-xs text-muted-foreground"
-            >
-              Checking thread ancestry…
-            </div>
-          )}
-          {automationThreads !== null && (
-            <AutomationThreadsSection
-              threads={automationThreads}
-              projects={projects}
-              activeThreadId={activeThreadId}
-              onNavigate={onProjectSelect}
-            />
-          )}
           {archived !== null && (
             <>
               {status === "ready" && archived.status !== "ready" && (

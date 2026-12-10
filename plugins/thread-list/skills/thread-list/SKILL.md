@@ -65,7 +65,7 @@ turn it on. Parents start collapsed while it is on, without changing
 its place until another thread is opened.
 
 Organize → Groups → Separate automation threads puts automation-created threads
-and their descendants in a collapsed Automation threads group at the bottom of
+and their descendants in a collapsed Automation threads group at the top of
 the sidebar. `separateAutomationThreads` defaults to `true`. Use
 `bb thread-list-extras prefs set separateAutomationThreads false` to restore the combined list.
 
