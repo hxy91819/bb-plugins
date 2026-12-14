@@ -51,6 +51,8 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
   const storedFiles = new Map<string, { filename: string; bytes: Buffer }>();
   let sseConnections = 0;
   const seenLastEventIds: string[] = [];
+  let sawPollOnlyOwned = false;
+  let sawWatchOnlyOwned = false;
 
   const server = createServer((req, res) => {
     const auth = req.headers.authorization;
@@ -120,6 +122,7 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
     }
 
     if (req.method === "GET" && url.pathname === "/v1/events/poll") {
+      if (url.searchParams.get("onlyOwned") === "1") sawPollOnlyOwned = true;
       const after = Number.parseInt(url.searchParams.get("after") ?? "0", 10);
       const events =
         after < 1
@@ -146,6 +149,7 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
     }
 
     if (req.method === "GET" && url.pathname === "/v1/events/stream") {
+      if (url.searchParams.get("onlyOwned") === "1") sawWatchOnlyOwned = true;
       sseConnections += 1;
       const lastId = String(
         req.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0",
@@ -228,11 +232,12 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
     assert.equal(download.status, 0, download.stderr);
     assert.deepEqual(await readFile(downloadFile), sampleBytes);
 
-    // 3. Poll with cursor file persistence
+    // 3. Poll with cursor file persistence and --only-owned
     const pollCursor = join(workDir, "poll.cursor");
-    const poll1 = await runCli(["poll", "--cursor-file", pollCursor], env);
+    const poll1 = await runCli(["poll", "--only-owned", "--cursor-file", pollCursor], env);
     assert.equal(poll1.status, 0, poll1.stderr);
     assert.equal(JSON.parse(poll1.stdout).events.length, 1);
+    assert.equal(sawPollOnlyOwned, true);
     assert.equal((await readFile(pollCursor, "utf8")).trim(), "1");
 
     const poll2 = await runCli(["poll", "--cursor-file", pollCursor], env);
@@ -249,6 +254,7 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
       [
         CLI_PATH,
         "watch",
+        "--only-owned",
         "--cursor-file",
         watchCursor,
         "--reconnect-delay",
@@ -280,6 +286,7 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
       assert.equal(second.cursor, "2");
       assert.equal(second.type, "interaction.pending");
       assert.equal((await readFile(watchCursor, "utf8")).trim(), "2");
+      assert.equal(sawWatchOnlyOwned, true);
       assert.ok(seenLastEventIds.includes("1"), `Seen Last-Event-IDs: ${seenLastEventIds}`);
     } finally {
       watcher.kill("SIGTERM");

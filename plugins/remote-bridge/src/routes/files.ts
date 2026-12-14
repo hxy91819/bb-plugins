@@ -162,6 +162,81 @@ export function createFileStaging(deps: FileRoutesDeps) {
     }
   }
 
+  async function stageBytes(input: {
+    bytes: Uint8Array;
+    filename: string;
+    mimeType: string;
+    ttlSeconds?: number;
+  }): Promise<
+    | {
+        ok: true;
+        fileId: string;
+        filename: string;
+        mimeType: string;
+        size: number;
+        sha256: string;
+        expiresAt: number;
+      }
+    | { ok: false; code: "file_too_large"; message: string }
+  > {
+    const maxBytes = Math.max(1024, await getMaxUploadBytes());
+    const defaultTtlSeconds = Math.max(1, await getFileTtlSeconds());
+    if (input.bytes.byteLength > maxBytes) {
+      return {
+        ok: false,
+        code: "file_too_large",
+        message: `File size ${input.bytes.byteLength} exceeds maxUploadBytes (${maxBytes})`,
+      };
+    }
+    const ttlSeconds =
+      input.ttlSeconds && Number.isFinite(input.ttlSeconds) && input.ttlSeconds > 0
+        ? Math.min(input.ttlSeconds, defaultTtlSeconds)
+        : defaultTtlSeconds;
+
+    await pruneExpiredFiles();
+    const stagingDir = getStagingDir();
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 });
+
+    const filename = sanitizeFilename(input.filename);
+    const mimeType = input.mimeType || "application/octet-stream";
+    const fileId = `fil_${randomUUID().replaceAll("-", "")}`;
+    const storagePath = join(stagingDir, fileId);
+    const sha256 = createHash("sha256").update(input.bytes).digest("hex");
+    const now = Date.now();
+    const expiresAt = now + Math.round(ttlSeconds * 1000);
+
+    await writeFile(storagePath, input.bytes, { mode: 0o600 });
+    insertFileStmt.run(
+      fileId,
+      filename,
+      mimeType,
+      input.bytes.byteLength,
+      sha256,
+      storagePath,
+      now,
+      expiresAt,
+    );
+    return {
+      ok: true,
+      fileId,
+      filename,
+      mimeType,
+      size: input.bytes.byteLength,
+      sha256,
+      expiresAt,
+    };
+  }
+
+  async function stageLocalFile(localPath: string) {
+    const bytes = new Uint8Array(await readFile(localPath));
+    const filename = sanitizeFilename(basename(localPath));
+    return stageBytes({
+      bytes,
+      filename,
+      mimeType: "application/octet-stream",
+    });
+  }
+
   bb.http.route(
     "POST",
     "/v1/files/upload",
@@ -236,48 +311,17 @@ export function createFileStaging(deps: FileRoutesDeps) {
         bytes = new Uint8Array(await context.req.raw.arrayBuffer());
       }
 
-      if (bytes.byteLength > maxBytes) {
-        return errorResponse(
-          413,
-          "file_too_large",
-          `File size ${bytes.byteLength} exceeds maxUploadBytes (${maxBytes})`,
-        );
-      }
-
-      await pruneExpiredFiles();
-      const stagingDir = getStagingDir();
-      await mkdir(stagingDir, { recursive: true, mode: 0o700 });
-
-      const fileId = `fil_${randomUUID().replaceAll("-", "")}`;
-      const storagePath = join(stagingDir, fileId);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const now = Date.now();
-      const expiresAt = now + Math.round(ttlSeconds * 1000);
-
-      await writeFile(storagePath, bytes, { mode: 0o600 });
-      insertFileStmt.run(
-        fileId,
+      const stagedResult = await stageBytes({
+        bytes,
         filename,
         mimeType,
-        bytes.byteLength,
-        sha256,
-        storagePath,
-        now,
-        expiresAt,
-      );
+        ttlSeconds,
+      });
+      if (!stagedResult.ok) {
+        return errorResponse(413, stagedResult.code, stagedResult.message);
+      }
 
-      return jsonResponse(
-        {
-          ok: true,
-          fileId,
-          filename,
-          mimeType,
-          size: bytes.byteLength,
-          sha256,
-          expiresAt,
-        },
-        201,
-      );
+      return jsonResponse(stagedResult, 201);
     },
     { auth: "none" },
   );
@@ -376,6 +420,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
 
   return {
     readStagedFile,
+    stageLocalFile,
     pruneExpiredFiles,
   };
 }

@@ -75,29 +75,33 @@ $CLI respond <threadId> <interactionId> --value-json '{"approved": true}'
 ### 5. Real-time event subscription (SSE watch) & polling fallback
 
 **Preferred (real-time push over outbound SSE, works behind unidirectional networks and loopback-only gateways):**
+Pass `--only-owned` so you only receive lifecycle callbacks (`thread.idle`, `thread.failed`, `interaction.pending`) for threads **you spawned** (or claimed with `send --watch`), avoiding noise from unrelated local BB chats—while still receiving explicit local `custom.notify` pushes (such as daily reports and pushed files):
 ```bash
 $CLI watch \
+  --only-owned \
   --cursor-file ~/.local/state/bb-remote/events.cursor \
-  --types thread.idle,thread.failed,interaction.pending \
+  --types thread.idle,thread.failed,interaction.pending,custom.notify \
   --on-event-cmd 'your-local-notify-command "$BB_EVENT_SUMMARY"'
 ```
 
-For each event, `--on-event-cmd` receives the full JSON event on `stdin` plus environment variables:
+For each event, `--on-event-cmd` receives the full JSON event on `stdin` (for `custom.notify`, full Markdown body is in `payload.message` and attached files are in `payload.files[].fileId`) plus environment variables:
 - `BB_EVENT_CURSOR`
 - `BB_EVENT_TYPE`
 - `BB_EVENT_THREAD_ID`
 - `BB_EVENT_PROJECT_ID`
+- `BB_EVENT_TITLE`
 - `BB_EVENT_SUMMARY`
 
 Example hook for OpenClaw (replace `<session-key>` with your target session):
 ```bash
 $CLI watch \
+  --only-owned \
   --cursor-file ~/.local/state/bb-remote/events.cursor \
-  --types thread.idle,thread.failed,interaction.pending \
+  --types thread.idle,thread.failed,interaction.pending,custom.notify \
   --on-event-cmd 'openclaw system event --text "$BB_EVENT_SUMMARY" --mode now --session-key "<session-key>"'
 ```
 
 **Fallback (cron / scheduled cursor polling):**
 ```bash
-$CLI poll --cursor-file ~/.local/state/bb-remote/events.cursor --types thread.idle,thread.failed,interaction.pending
+$CLI poll --only-owned --cursor-file ~/.local/state/bb-remote/events.cursor --types thread.idle,thread.failed,interaction.pending,custom.notify
 ```

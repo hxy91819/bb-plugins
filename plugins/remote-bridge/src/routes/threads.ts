@@ -22,6 +22,7 @@ export interface ThreadRoutesDeps {
   getAllowedProjectIds: () => Promise<string[]>;
   readStagedFile?: (fileId: string) => Promise<StagedFileAttachment | null>;
   onThreadOriginTag?: (threadId: string, originTag: string) => void;
+  onThreadOwned?: (threadId: string, tokenId: string, originTag?: string) => void;
 }
 
 const spawnSchema = z.object({
@@ -42,6 +43,7 @@ const sendSchema = z.object({
   message: z.string().min(1),
   fileIds: z.array(z.string().trim().min(1)).max(20).optional(),
   originTag: z.string().trim().min(1).max(120).optional(),
+  watch: z.boolean().optional(),
 });
 
 const stopSchema = z.object({
@@ -153,6 +155,7 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     getAllowedProjectIds,
     readStagedFile,
     onThreadOriginTag,
+    onThreadOwned,
   } = deps;
 
   async function requireAllowedThread(threadId: string) {
@@ -321,6 +324,7 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
         });
       }
 
+      onThreadOwned?.(thread.id, auth.principal.tokenId, data.originTag);
       if (data.originTag) {
         onThreadOriginTag?.(thread.id, data.originTag);
       }
@@ -348,6 +352,9 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
         readStagedFile,
       );
       if (!built.ok) return built.response;
+      if (data.watch) {
+        onThreadOwned?.(data.threadId, auth.principal.tokenId, data.originTag);
+      }
       if (data.originTag) {
         onThreadOriginTag?.(data.threadId, data.originTag);
       }

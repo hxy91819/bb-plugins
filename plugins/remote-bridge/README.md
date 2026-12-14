@@ -50,7 +50,8 @@ All endpoints live under `/api/v1/plugins/remote-bridge/http` and require `Autho
 - **System & Tokens:** `GET /v1/health`, `GET /v1/tokens`, `POST /v1/tokens`, `POST /v1/tokens/revoke`
 - **Projects & Threads:** `GET /v1/projects`, `GET /v1/threads`, `GET /v1/thread?id=`, `GET /v1/thread/output?id=`, `POST /v1/threads/spawn`, `POST /v1/thread/send`, `POST /v1/thread/stop`, `GET /v1/thread/interactions?threadId=`, `POST /v1/interaction/respond`
 - **Files & Artifacts:** `POST /v1/files/upload`, `GET /v1/files/download?id=`, `GET /v1/files/thread-list?threadId=`, `GET /v1/files/thread-download?threadId=&path=`
-- **Events & Webhooks:** `GET /v1/events/stream` (SSE), `GET /v1/events/poll` (cursor/long-poll), `WS /v1/events/ws`, `GET /v1/subscriptions`, `POST /v1/subscriptions`, `POST /v1/subscriptions/delete`
+- **Events & Webhooks:** `GET /v1/events/stream` (SSE, supports `onlyOwned=1`), `GET /v1/events/poll` (cursor/long-poll, supports `onlyOwned=1`), `WS /v1/events/ws`, `GET /v1/subscriptions`, `POST /v1/subscriptions`, `POST /v1/subscriptions/delete`
+- **Proactive Local Push (`custom.notify`):** Local BB agents and scheduled jobs (such as daily reports) can push Markdown text and staged files directly over the existing encrypted stream via `bb remote-bridge notify --title "..." --message-file report.md --file report.html [--target <client-name>]` (exposed to local BB threads through `skills/remote-bridge-notify/SKILL.md`). Remote clients running `bb-remote.py watch --only-owned` receive callbacks only for threads they spawned/claimed plus explicit `custom.notify` pushes—eliminating noise from unrelated local BB chats.
 
 ## 5. Docs & Development
 

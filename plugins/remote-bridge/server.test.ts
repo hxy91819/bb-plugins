@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -1038,5 +1038,228 @@ test("enforces webhook allowlist and delivers signed idempotent webhooks with tr
   } finally {
     await fixture.cleanup();
     await new Promise<void>((resolve) => receiver.close(() => resolve()));
+  }
+});
+
+test("filters thread events by token ownership (onlyOwned=1) and supports local bb remote-bridge notify with files and targeting", async () => {
+  const localThread = makeThreadResponse({
+    id: "thr_local_chat",
+    projectId: "proj_shared",
+    title: "Local private chat",
+    status: "idle",
+  });
+  const spawnedThread = makeThreadResponse({
+    id: "thr_owned_by_a",
+    projectId: "proj_shared",
+    title: "Spawned by A",
+    status: "idle",
+  });
+
+  const fixture = await createFixture({
+    sdk: {
+      threads: {
+        spawn: async () => spawnedThread,
+        get: async ({ threadId }) =>
+          threadId === spawnedThread.id ? spawnedThread : localThread,
+        send: async ({ threadId }) => ({ ok: true, threadId }),
+      },
+    },
+  });
+
+  try {
+    let { harness } = fixture;
+
+    // Create two independent client tokens
+    const createClientToken = async (name: string) => {
+      const res = await harness.behavior.fetchHttp("POST", "/v1/tokens", {
+        headers: {
+          ...bearer(BOOTSTRAP_ADMIN_TOKEN),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          name,
+          scopes: [
+            "threads:read",
+            "threads:write",
+            "files:read",
+            "files:write",
+            "events:read",
+          ],
+        }),
+      });
+      assert.equal(res.status, 201);
+      return (await res.json()) as { id: string; token: string };
+    };
+
+    const agentA = await createClientToken("agent-a");
+    const agentB = await createClientToken("agent-b");
+
+    // Agent A spawns thr_owned_by_a -> automatically owned by agentA
+    const spawnRes = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/spawn",
+      {
+        headers: {
+          ...bearer(agentA.token),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_shared",
+          prompt: "Do work for A",
+        }),
+      },
+    );
+    assert.equal(spawnRes.status, 201);
+
+    // Ownership survives plugin reload
+    ({ harness } = await harness.lifecycle.reload(plugin));
+
+    // Emit events on both an unrelated local chat and A's spawned thread
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: localThread,
+      lastAssistantText: "Local noise",
+    });
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: spawnedThread,
+      lastAssistantText: "Result for A",
+    });
+
+    // With onlyOwned=1, agentA only sees thr_owned_by_a; agentB sees nothing
+    const pollA = await harness.behavior.fetchHttp(
+      "GET",
+      "/v1/events/poll?after=0&onlyOwned=1",
+      { headers: bearer(agentA.token) },
+    );
+    assert.equal(pollA.status, 200);
+    const bodyA = (await pollA.json()) as {
+      events: Array<{ cursor: number; type: string; threadId: string | null }>;
+      nextCursor: number;
+    };
+    assert.deepEqual(
+      bodyA.events.map((e) => e.threadId),
+      ["thr_owned_by_a"],
+    );
+
+    const pollB = await harness.behavior.fetchHttp(
+      "GET",
+      "/v1/events/poll?after=0&onlyOwned=1",
+      { headers: bearer(agentB.token) },
+    );
+    const bodyB = (await pollB.json()) as { events: unknown[] };
+    assert.equal(bodyB.events.length, 0);
+
+    // Agent B opts into watching thr_local_chat via send(watch: true)
+    const sendB = await harness.behavior.fetchHttp("POST", "/v1/thread/send", {
+      headers: {
+        ...bearer(agentB.token),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        threadId: "thr_local_chat",
+        message: "Track this thread",
+        watch: true,
+      }),
+    });
+    assert.equal(sendB.status, 200);
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: localThread,
+      lastAssistantText: "Now tracked by B",
+    });
+    const pollB2 = await harness.behavior.fetchHttp(
+      "GET",
+      `/v1/events/poll?after=${bodyA.nextCursor}&onlyOwned=1`,
+      { headers: bearer(agentB.token) },
+    );
+    const bodyB2 = (await pollB2.json()) as {
+      events: Array<{ threadId: string | null }>;
+      nextCursor: number;
+    };
+    assert.deepEqual(
+      bodyB2.events.map((e) => e.threadId),
+      ["thr_local_chat"],
+    );
+
+    // Local CLI notify with --message-file and --file stages attachment and broadcasts custom.notify
+    const reportMdPath = join(fixture.dataDir, "daily.md");
+    const reportHtmlPath = join(fixture.dataDir, "daily.html");
+    await writeFile(reportMdPath, "# Daily Report\nAll green.", "utf8");
+    await writeFile(reportHtmlPath, "<h1>Daily</h1>", "utf8");
+
+    const notifyBroadcast = await harness.behavior.runCli([
+      "notify",
+      "--title",
+      "Daily Report",
+      "--message-file",
+      reportMdPath,
+      "--file",
+      reportHtmlPath,
+      "--json",
+    ]);
+    assert.equal(notifyBroadcast.exitCode, 0, notifyBroadcast.stderr);
+    const notified = JSON.parse(notifyBroadcast.stdout) as {
+      ok: boolean;
+      cursor: number;
+      type: string;
+      files: Array<{ fileId: string; filename: string }>;
+    };
+    assert.equal(notified.ok, true);
+    assert.equal(notified.type, "custom.notify");
+    assert.equal(notified.files.length, 1);
+    assert.equal(notified.files[0].filename, "daily.html");
+
+    // Staged file from notify is downloadable via /v1/files/download
+    const dl = await harness.behavior.fetchHttp(
+      "GET",
+      `/v1/files/download?id=${notified.files[0].fileId}`,
+      { headers: bearer(agentA.token) },
+    );
+    assert.equal(dl.status, 200);
+    assert.equal(await dl.text(), "<h1>Daily</h1>");
+
+    // Targeted notify (--target agent-a) reaches only agent-a, not agent-b
+    const notifyTarget = await harness.behavior.runCli([
+      "notify",
+      "--title",
+      "Private ping",
+      "--message",
+      "Only for A",
+      "--target",
+      "agent-a",
+      "--json",
+    ]);
+    assert.equal(notifyTarget.exitCode, 0, notifyTarget.stderr);
+
+    const afterNotifyA = await harness.behavior.fetchHttp(
+      "GET",
+      `/v1/events/poll?after=${bodyB2.nextCursor}&onlyOwned=1`,
+      { headers: bearer(agentA.token) },
+    );
+    const eventsA = (
+      (await afterNotifyA.json()) as {
+        events: Array<{ type: string; payload: { title?: string; message?: string } }>;
+      }
+    ).events;
+    assert.deepEqual(
+      eventsA.map((e) => e.payload.title),
+      ["Daily Report", "Private ping"],
+    );
+    assert.equal(eventsA[0].payload.message, "# Daily Report\nAll green.");
+
+    const afterNotifyB = await harness.behavior.fetchHttp(
+      "GET",
+      `/v1/events/poll?after=${bodyB2.nextCursor}&onlyOwned=1`,
+      { headers: bearer(agentB.token) },
+    );
+    const eventsB = (
+      (await afterNotifyB.json()) as {
+        events: Array<{ payload: { title?: string } }>;
+      }
+    ).events;
+    assert.deepEqual(
+      eventsB.map((e) => e.payload.title),
+      ["Daily Report"],
+    );
+  } finally {
+    await fixture.cleanup();
   }
 });

@@ -55,6 +55,13 @@ const MIGRATIONS: string[] = [
     updated_at INTEGER NOT NULL,
     UNIQUE(subscription_id, event_cursor)
   )`,
+  `CREATE TABLE owned_threads (
+    thread_id TEXT NOT NULL,
+    token_id TEXT NOT NULL,
+    origin_tag TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, token_id)
+  )`,
 ];
 
 export function openBridgeDatabase(bb: BbPluginApi): BridgeDatabase {

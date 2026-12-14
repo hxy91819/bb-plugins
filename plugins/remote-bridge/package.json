@@ -16,7 +16,7 @@
       "icon": "Link"
     },
     "server": "./server.ts",
-    "skills": []
+    "skills": ["skills"]
   },
   "dependencies": {
     "zod": "^4.6.5"

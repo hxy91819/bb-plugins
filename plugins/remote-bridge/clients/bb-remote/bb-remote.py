@@ -149,6 +149,8 @@ class BridgeClient:
             query_params["types"] = args.types
         if args.thread_id:
             query_params["threadId"] = args.thread_id
+        if args.only_owned:
+            query_params["onlyOwned"] = "1"
 
         while True:
             conn: http.client.HTTPConnection | None = None
@@ -294,6 +296,9 @@ def dispatch_event_hook(on_event_cmd: str | None, event_obj: dict[str, Any]) -> 
     env["BB_EVENT_THREAD_ID"] = str(event_obj.get("threadId") or "")
     env["BB_EVENT_PROJECT_ID"] = str(event_obj.get("projectId") or "")
     env["BB_EVENT_SUMMARY"] = str(event_obj.get("summary") or "")
+    payload = event_obj.get("payload")
+    if isinstance(payload, dict):
+        env["BB_EVENT_TITLE"] = str(payload.get("title") or "")
     proc = subprocess.run(
         on_event_cmd,
         shell=True,
@@ -359,6 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_send.add_argument("--message-file")
     p_send.add_argument("--file-id", action="append", dest="file_ids", default=[])
     p_send.add_argument("--origin-tag")
+    p_send.add_argument("--watch", action="store_true", help="Claim ownership so --only-owned receives lifecycle events for this thread")
 
     p_stop = sub.add_parser("stop", help="Stop a running thread")
     p_stop.add_argument("thread_id")
@@ -395,12 +401,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_poll.add_argument("--limit", type=int, default=50)
     p_poll.add_argument("--types")
     p_poll.add_argument("--thread-id")
+    p_poll.add_argument("--only-owned", action="store_true", help="Only receive thread events for threads spawned/claimed by this token (custom.notify still passes)")
 
     p_watch = sub.add_parser("watch", help="Stream live events over SSE with auto-reconnect and optional hook command")
     p_watch.add_argument("--after", type=int)
     p_watch.add_argument("--cursor-file")
     p_watch.add_argument("--types")
     p_watch.add_argument("--thread-id")
+    p_watch.add_argument("--only-owned", action="store_true", help="Only receive thread events for threads spawned/claimed by this token (custom.notify still passes)")
     p_watch.add_argument("--on-event-cmd", help="Shell command invoked for each event (event JSON on stdin + BB_EVENT_* env)")
     p_watch.add_argument("--reconnect-delay", type=float, default=1.0)
     p_watch.add_argument("--max-reconnect-delay", type=float, default=30.0)
@@ -474,6 +482,8 @@ def main(argv: list[str] | None = None) -> None:
             payload["fileIds"] = args.file_ids
         if args.origin_tag:
             payload["originTag"] = args.origin_tag
+        if args.watch:
+            payload["watch"] = True
         print_json(client.request_json("POST", "/v1/thread/send", json_body=payload))
     elif cmd == "stop":
         print_json(
@@ -559,6 +569,7 @@ def main(argv: list[str] | None = None) -> None:
                 "limit": args.limit,
                 "types": args.types,
                 "threadId": args.thread_id,
+                "onlyOwned": "1" if args.only_owned else None,
             },
             timeout=max(30.0, float(args.wait) + 15.0),
         )

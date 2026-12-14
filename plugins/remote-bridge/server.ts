@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
@@ -34,6 +35,17 @@ function parseCliFlag(argv: string[], flag: string): string | undefined {
   const index = argv.indexOf(flag);
   if (index === -1 || index + 1 >= argv.length) return undefined;
   return argv[index + 1];
+}
+
+function parseCliMultiFlag(argv: string[], flag: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === flag) {
+      values.push(argv[i + 1]);
+      i += 1;
+    }
+  }
+  return values;
 }
 
 export default function plugin(bb: BbPluginApi) {
@@ -217,6 +229,7 @@ export default function plugin(bb: BbPluginApi) {
     getAllowedProjectIds,
     readStagedFile: fileStaging.readStagedFile,
     onThreadOriginTag: eventBus.setThreadOriginTag,
+    onThreadOwned: eventBus.recordOwnedThread,
   });
 
   const eventRoutes = registerEventRoutes({
@@ -251,7 +264,7 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.cli.register({
     name: "remote-bridge",
-    summary: "Manage Remote Bridge tokens and status",
+    summary: "Manage Remote Bridge tokens and push custom notifications to connected remote agents",
     commands: [
       {
         name: "token",
@@ -259,10 +272,116 @@ export default function plugin(bb: BbPluginApi) {
         usage:
           "bb remote-bridge token <create|list|rotate|revoke> [--name <name>] [--scopes <csv>] [--json]",
       },
+      {
+        name: "notify",
+        summary: "Push a custom notification (with optional markdown file or binary attachments) to remote clients",
+        usage:
+          "bb remote-bridge notify [--title <title>] [--message <text> | --message-file <path>] [--file <path>]... [--thread <id>] [--target <token-name-or-id>] [--json]",
+      },
     ],
-    run(argv) {
+    async run(argv, ctx) {
       const asJson = argv.includes("--json");
       const [group, action, ...rest] = argv;
+      if (group === "notify") {
+        const notifyArgs = argv.slice(1);
+        const title = parseCliFlag(notifyArgs, "--title") ?? "BB Notification";
+        const inlineMessage = parseCliFlag(notifyArgs, "--message");
+        const messageFile = parseCliFlag(notifyArgs, "--message-file");
+        const threadId =
+          parseCliFlag(notifyArgs, "--thread") ?? ctx.threadId ?? null;
+        const target = parseCliFlag(notifyArgs, "--target") ?? null;
+        const filePaths = parseCliMultiFlag(notifyArgs, "--file");
+
+        let message = inlineMessage ?? "";
+        if (messageFile) {
+          try {
+            message = await readFile(messageFile, "utf8");
+          } catch (error) {
+            return {
+              exitCode: 1,
+              stderr: `Failed to read --message-file ${messageFile}: ${error instanceof Error ? error.message : String(error)}\n`,
+            };
+          }
+        }
+        if (message.trim().length === 0 && filePaths.length === 0) {
+          return {
+            exitCode: 1,
+            stderr:
+              "Usage: bb remote-bridge notify [--title <title>] [--message <text> | --message-file <path>] [--file <path>]...\n",
+          };
+        }
+        if (Buffer.byteLength(message, "utf8") > 256 * 1024) {
+          return {
+            exitCode: 1,
+            stderr:
+              "Message exceeds 256 KiB inline limit; attach large content via --file instead.\n",
+          };
+        }
+
+        const stagedFiles: Array<{
+          fileId: string;
+          filename: string;
+          mimeType: string;
+          size: number;
+          sha256: string;
+        }> = [];
+        for (const filePath of filePaths) {
+          try {
+            const staged = await fileStaging.stageLocalFile(filePath);
+            if (!staged.ok) {
+              return { exitCode: 1, stderr: `${staged.message}\n` };
+            }
+            stagedFiles.push({
+              fileId: staged.fileId,
+              filename: staged.filename,
+              mimeType: staged.mimeType,
+              size: staged.size,
+              sha256: staged.sha256,
+            });
+          } catch (error) {
+            return {
+              exitCode: 1,
+              stderr: `Failed to stage --file ${filePath}: ${error instanceof Error ? error.message : String(error)}\n`,
+            };
+          }
+        }
+
+        const snippet = message.trim().replace(/\s+/g, " ").slice(0, 240);
+        const fileNote =
+          stagedFiles.length > 0
+            ? ` (${stagedFiles.length} file${stagedFiles.length > 1 ? "s" : ""}: ${stagedFiles.map((f) => f.filename).join(", ")})`
+            : "";
+        const summary = `[custom.notify] ${title}${snippet ? ` — ${snippet}` : ""}${fileNote}`;
+
+        const event = await eventBus.recordEvent({
+          type: "custom.notify",
+          threadId,
+          projectId: ctx.projectId ?? null,
+          originTag: "local-bb",
+          summary,
+          payload: {
+            title,
+            message,
+            files: stagedFiles,
+            ...(target ? { target } : {}),
+            ...(threadId ? { threadId } : {}),
+          },
+        });
+        const output = {
+          ok: true,
+          cursor: event?.cursor ?? 0,
+          type: "custom.notify",
+          title,
+          target,
+          files: stagedFiles,
+        };
+        return {
+          exitCode: 0,
+          stdout: asJson
+            ? `${JSON.stringify(output)}\n`
+            : `Sent custom.notify (cursor ${output.cursor}): ${title}${fileNote}\n`,
+        };
+      }
       if (group === "token" && action === "create") {
         const name = parseCliFlag(rest, "--name") ?? "remote-client";
         const scopesRaw = parseCliFlag(rest, "--scopes");
@@ -349,7 +468,7 @@ export default function plugin(bb: BbPluginApi) {
       return {
         exitCode: 1,
         stderr:
-          "Usage: bb remote-bridge token <create|list|rotate|revoke> [options]\n",
+          "Usage: bb remote-bridge <token|notify> [options]\n",
       };
     },
   });

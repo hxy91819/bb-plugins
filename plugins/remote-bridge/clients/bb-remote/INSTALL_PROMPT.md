@@ -34,9 +34,9 @@ Steps:
    - `python3 <skill-dir>/bb-remote.py health`
    - `python3 <skill-dir>/bb-remote.py projects`
 5. If `ENABLE_WATCHER` is `yes`:
-   - Start a background SSE watcher using `bb-remote.py watch` with `--cursor-file ~/.local/state/bb-remote/events.cursor` and `--types thread.idle,thread.failed,interaction.pending`.
+   - Start a background SSE watcher using `bb-remote.py watch --only-owned` with `--cursor-file ~/.local/state/bb-remote/events.cursor` and `--types thread.idle,thread.failed,interaction.pending,custom.notify` (so you only get callbacks for threads spawned/claimed by this token plus explicit `custom.notify` pushes).
    - Wire `--on-event-cmd` to this agent's local wakeup/notification command.
      - For OpenClaw: `--on-event-cmd 'openclaw system event --text "$BB_EVENT_SUMMARY" --mode now --session-key "<current-session-key>"'`
-     - For other agents/environments: use the appropriate local notification or inbox command, or fall back to scheduled `bb-remote.py poll --cursor-file ...`.
+     - For other agents/environments: use the appropriate local notification or inbox command, or fall back to scheduled `bb-remote.py poll --only-owned --cursor-file ...`.
 6. Report back: installed skill path, `health` scopes & `latestCursor`, accessible project count, and watcher status (without revealing the token).
 ```

@@ -26,19 +26,50 @@ export interface EventFilter {
   types?: string[];
   threadId?: string;
   allowedProjectIds?: string[];
+  onlyOwned?: boolean;
+  viewerTokenId?: string;
+  viewerTokenName?: string;
+  isThreadOwned?: (threadId: string, tokenId: string) => boolean;
 }
 
 export function matchesEventFilter(
   event: BridgeEvent,
   filter: EventFilter,
 ): boolean {
-  if (
-    filter.allowedProjectIds &&
-    filter.allowedProjectIds.length > 0 &&
-    (!event.projectId || !filter.allowedProjectIds.includes(event.projectId))
-  ) {
-    return false;
+  if (event.type === "custom.notify") {
+    const target =
+      typeof event.payload.target === "string" &&
+      event.payload.target.trim().length > 0
+        ? event.payload.target.trim()
+        : null;
+    if (
+      target &&
+      filter.viewerTokenId &&
+      target !== filter.viewerTokenId &&
+      target !== filter.viewerTokenName
+    ) {
+      return false;
+    }
+  } else {
+    if (
+      filter.allowedProjectIds &&
+      filter.allowedProjectIds.length > 0 &&
+      (!event.projectId || !filter.allowedProjectIds.includes(event.projectId))
+    ) {
+      return false;
+    }
+    if (filter.onlyOwned) {
+      if (
+        !event.threadId ||
+        !filter.viewerTokenId ||
+        !filter.isThreadOwned ||
+        !filter.isThreadOwned(event.threadId, filter.viewerTokenId)
+      ) {
+        return false;
+      }
+    }
   }
+
   if (filter.threadId && event.threadId !== filter.threadId) {
     return false;
   }
@@ -103,6 +134,18 @@ export function createEventBus(deps: {
        SELECT COALESCE(MAX(cursor), 0) - ? FROM events
      )`,
   );
+  const upsertOwnedStmt = db.prepare(
+    `INSERT INTO owned_threads (thread_id, token_id, origin_tag, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(thread_id, token_id) DO UPDATE SET
+       origin_tag = COALESCE(excluded.origin_tag, owned_threads.origin_tag)`,
+  );
+  const checkOwnedStmt = db.prepare(
+    `SELECT 1 AS found FROM owned_threads WHERE thread_id = ? AND token_id = ?`,
+  );
+  const findOriginTagStmt = db.prepare(
+    `SELECT origin_tag FROM owned_threads WHERE thread_id = ? AND origin_tag IS NOT NULL ORDER BY created_at DESC LIMIT 1`,
+  );
 
   function setThreadOriginTag(threadId: string, originTag: string): void {
     threadOriginTags.set(threadId, originTag);
@@ -110,6 +153,21 @@ export function createEventBus(deps: {
       const oldestKey = threadOriginTags.keys().next().value;
       if (oldestKey) threadOriginTags.delete(oldestKey);
     }
+  }
+
+  function recordOwnedThread(
+    threadId: string,
+    tokenId: string,
+    originTag?: string,
+  ): void {
+    if (originTag) {
+      setThreadOriginTag(threadId, originTag);
+    }
+    upsertOwnedStmt.run(threadId, tokenId, originTag ?? null, Date.now());
+  }
+
+  function isThreadOwnedBy(threadId: string, tokenId: string): boolean {
+    return checkOwnedStmt.get(threadId, tokenId) !== undefined;
   }
 
   function rowToEvent(row: EventDbRow): BridgeEvent {
@@ -138,6 +196,10 @@ export function createEventBus(deps: {
     filter: EventFilter,
     limit: number,
   ): BridgeEvent[] {
+    const effectiveFilter: EventFilter = {
+      ...filter,
+      isThreadOwned: filter.isThreadOwned ?? isThreadOwnedBy,
+    };
     const fetchLimit = Math.min(2000, Math.max(limit * 4, 200));
     const collected: BridgeEvent[] = [];
     let cursor = afterCursor;
@@ -147,7 +209,7 @@ export function createEventBus(deps: {
       for (const row of rows) {
         cursor = row.cursor;
         const event = rowToEvent(row);
-        if (matchesEventFilter(event, filter)) {
+        if (matchesEventFilter(event, effectiveFilter)) {
           collected.push(event);
           if (collected.length >= limit) break;
         }
@@ -165,12 +227,14 @@ export function createEventBus(deps: {
     summary: string;
     payload: Record<string, unknown>;
   }): Promise<BridgeEvent | null> {
-    const allowed = await getAllowedProjectIds();
-    if (
-      allowed.length > 0 &&
-      (!input.projectId || !allowed.includes(input.projectId))
-    ) {
-      return null;
+    if (input.type !== "custom.notify") {
+      const allowed = await getAllowedProjectIds();
+      if (
+        allowed.length > 0 &&
+        (!input.projectId || !allowed.includes(input.projectId))
+      ) {
+        return null;
+      }
     }
     const createdAt = Date.now();
     const stored = JSON.stringify({
@@ -216,8 +280,11 @@ export function createEventBus(deps: {
     detail?: string | null,
     extraPayload?: Record<string, unknown>,
   ): Promise<BridgeEvent | null> {
+    const dbOrigin = (
+      findOriginTagStmt.get(thread.id) as { origin_tag: string } | undefined
+    )?.origin_tag;
     const originTag =
-      threadOriginTags.get(thread.id) ?? thread.originPluginId ?? null;
+      threadOriginTags.get(thread.id) ?? dbOrigin ?? thread.originPluginId ?? null;
     return recordEvent({
       type,
       threadId: thread.id,
@@ -282,6 +349,8 @@ export function createEventBus(deps: {
     subscribe,
     recordEvent,
     setThreadOriginTag,
+    recordOwnedThread,
+    isThreadOwnedBy,
   };
 }
 

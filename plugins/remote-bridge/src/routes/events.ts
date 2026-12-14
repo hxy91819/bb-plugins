@@ -69,14 +69,21 @@ export function registerEventRoutes(deps: {
   async function buildFilter(
     typesRaw: string | null | undefined,
     threadIdRaw: string | null | undefined,
+    onlyOwnedRaw: string | null | undefined,
+    principal: { tokenId: string; name: string },
   ): Promise<EventFilter> {
     const types = parseCsvList(typesRaw);
     const threadId = threadIdRaw?.trim() || undefined;
     const allowedProjectIds = await getAllowedProjectIds();
+    const onlyOwned = onlyOwnedRaw === "1" || onlyOwnedRaw === "true";
     return {
       ...(types.length > 0 ? { types } : {}),
       ...(threadId ? { threadId } : {}),
       ...(allowedProjectIds.length > 0 ? { allowedProjectIds } : {}),
+      onlyOwned,
+      viewerTokenId: principal.tokenId,
+      viewerTokenName: principal.name,
+      isThreadOwned: eventBus.isThreadOwnedBy,
     };
   }
 
@@ -111,6 +118,8 @@ export function registerEventRoutes(deps: {
       const filter = await buildFilter(
         context.req.query("types"),
         context.req.query("threadId"),
+        context.req.query("onlyOwned"),
+        auth.principal,
       );
 
       let events = eventBus.listAfter(after, filter, limit);
@@ -163,6 +172,8 @@ export function registerEventRoutes(deps: {
       const filter = await buildFilter(
         context.req.query("types"),
         context.req.query("threadId"),
+        context.req.query("onlyOwned"),
+        auth.principal,
       );
 
       const encoder = new TextEncoder();
@@ -253,6 +264,8 @@ export function registerEventRoutes(deps: {
           const filter = await buildFilter(
             url.searchParams.get("types"),
             url.searchParams.get("threadId"),
+            url.searchParams.get("onlyOwned"),
+            auth.principal,
           );
           socket.send(
             JSON.stringify({
