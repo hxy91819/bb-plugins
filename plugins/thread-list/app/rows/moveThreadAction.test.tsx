@@ -20,13 +20,40 @@ import {
   resetPreferencesSyncForTest,
 } from "../preferences/preferences-sync.js";
 
+vi.mock(import("@get-bb/plugin-sdk/app"), async (importOriginal) => ({
+  ...(await importOriginal()),
+}));
+
 installTestPluginRuntime();
-const { useBbNavigate, useSdk } = await import("@get-bb/plugin-sdk/app");
+const sdkApp = await import("@get-bb/plugin-sdk/app");
+const { useBbNavigate, useSdk } = sdkApp;
 const { moveThreadAction } = await import("./moveThreadAction.js");
 
 afterEach(() => {
   cleanup();
   resetPreferencesSyncForTest();
+});
+
+it("loads move destinations without subscribing to the full sidebar in paged mode", async () => {
+  const hook = vi.spyOn(sdkApp, "experimental_useSidebarThreads");
+  try {
+    renderMove();
+    await waitFor(() =>
+      expect(hook).toHaveBeenCalledWith(
+        expect.objectContaining({
+          experimental_enabled: true,
+          experimental_paginateActive: true,
+        }),
+      ),
+    );
+    for (const [options] of hook.mock.calls) {
+      expect(options).toEqual(
+        expect.objectContaining({ experimental_paginateActive: true }),
+      );
+    }
+  } finally {
+    hook.mockRestore();
+  }
 });
 
 function makeSection(id: string, name: string) {

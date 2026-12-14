@@ -214,7 +214,9 @@ type ActivePage = Omit<
   "status"
 >;
 
-export function useSidebarData() {
+export function useSidebarQuery(): PluginSidebarThreadsState & {
+  experimental_page?: ActivePage;
+} {
   const lifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
   const mode = useAtomValue(sidebarOrganizationModeAtom);
   const sort = useAtomValue(sidebarChronologicalSortAtom);
@@ -233,8 +235,11 @@ export function useSidebarData() {
       lifecycles.length === 1 &&
       lifecycles[0] === "active",
   };
-  const state: PluginSidebarThreadsState & { experimental_page?: ActivePage } =
-    experimental_useSidebarThreads(options);
+  return experimental_useSidebarThreads(options);
+}
+
+export function useSidebarData() {
+  const state = useSidebarQuery();
   const separate = useAtomValue(sidebarSeparateAutomationThreadsAtom);
   const { regular, automation, checkingAncestry } =
     useAutomationThreadPartition(state.threads, separate);

@@ -12,7 +12,7 @@ Automation threads and their descendants appear in a collapsed **Automations** s
 
 ## Loading older threads
 
-On BB 0.52 or later, use **Show more** at the bottom of the Custom list to request another page. A failed request keeps the existing rows and offers **Retry loading**. Automations and their status indicators cover loaded pages. BB controls page size and merges results. Older versions keep the full list.
+On BB 0.52, enable **Settings → Experiments → Sidebar pagination** (`bb settings experiment sidebarPagination true`). Use **Show more** at the bottom of the Custom list to request another page. A failed request keeps the existing rows and offers **Retry loading**. Automations and their status indicators cover loaded pages. BB controls page size and merges results. Older versions keep the full list.
 
 Pagination follows BB's active-only Custom view with updated or default ordering, no ascending sort, no environment grouping and no unread grouping. Other views retain their existing loading behavior. Archived threads have their own paging control.
 

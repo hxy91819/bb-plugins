@@ -3,7 +3,6 @@ import { useAtomValue } from "jotai";
 import { toast } from "sonner";
 import {
   experimental_THREAD_ACTION_GROUPS,
-  experimental_useSidebarThreads,
   type PluginThreadActionRegistration,
 } from "@get-bb/plugin-sdk/app";
 import {
@@ -15,6 +14,7 @@ import {
   sidebarOrganizationModeAtom,
 } from "../preferences/atoms.js";
 import { usePreferencesSync } from "../preferences/PreferencesSync.js";
+import { useSidebarQuery } from "../model/use-sidebar-data.js";
 
 export interface ThreadSectionMoveDestination {
   label: string;
@@ -31,7 +31,7 @@ function useMoveDestinations(): readonly ThreadSectionMoveDestination[] | null {
   usePreferencesSync();
   const mode = useAtomValue(sidebarOrganizationModeAtom);
   const storedOrder = useAtomValue(sidebarManualSectionOrderAtom);
-  const { sections } = experimental_useSidebarThreads();
+  const { sections } = useSidebarQuery();
   const destinations =
     mode === "chronological"
       ? normalizeSidebarSectionOrder({
