@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -286,6 +287,145 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("bb-remote.py enforces TLS verification and trusts a private CA via --ca-cert for REST and HTTPS SSE", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "bb-remote-tls-test-"));
+  const caKey = join(workDir, "ca.key");
+  const caCrt = join(workDir, "ca.crt");
+  const srvKey = join(workDir, "srv.key");
+  const srvCsr = join(workDir, "srv.csr");
+  const srvCrt = join(workDir, "srv.crt");
+  const extFile = join(workDir, "san.ext");
+
+  execFileSync("openssl", [
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-keyout",
+    caKey,
+    "-out",
+    caCrt,
+    "-days",
+    "2",
+    "-subj",
+    "/CN=Test Bridge CA",
+  ], { stdio: "ignore" });
+  execFileSync("openssl", [
+    "req",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-keyout",
+    srvKey,
+    "-out",
+    srvCsr,
+    "-subj",
+    "/CN=127.0.0.1",
+  ], { stdio: "ignore" });
+  await writeFile(extFile, "subjectAltName=IP:127.0.0.1\n");
+  execFileSync("openssl", [
+    "x509",
+    "-req",
+    "-in",
+    srvCsr,
+    "-CA",
+    caCrt,
+    "-CAkey",
+    caKey,
+    "-CAcreateserial",
+    "-out",
+    srvCrt,
+    "-days",
+    "2",
+    "-extfile",
+    extFile,
+  ], { stdio: "ignore" });
+
+  const tlsServer = createHttpsServer(
+    {
+      key: await readFile(srvKey),
+      cert: await readFile(srvCrt),
+    },
+    (req, res) => {
+      if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      if (req.url === "/v1/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, tls: true }));
+        return;
+      }
+      if (req.url?.startsWith("/v1/events/stream")) {
+        res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+        const ev = {
+          cursor: 1,
+          type: "thread.idle",
+          threadId: "thr_tls",
+          summary: "[thread.idle] TLS OK",
+          payload: {},
+        };
+        res.write(`id: 1\nevent: thread.idle\ndata: ${JSON.stringify(ev)}\n\n`);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    },
+  );
+  await new Promise<void>((resolve) => tlsServer.listen(0, "127.0.0.1", resolve));
+  const { port } = tlsServer.address() as AddressInfo;
+  const baseUrl = `https://127.0.0.1:${port}`;
+  const env = { BB_REMOTE_URL: baseUrl, BB_REMOTE_TOKEN: TEST_TOKEN };
+
+  try {
+    // Without --ca-cert, private CA cert is rejected
+    const untrusted = await runCli(["health"], env);
+    assert.notEqual(untrusted.status, 0);
+
+    // With --ca-cert, strict TLS succeeds for REST
+    const trusted = await runCli(["--ca-cert", caCrt, "health"], env);
+    assert.equal(trusted.status, 0, trusted.stderr);
+    assert.equal(JSON.parse(trusted.stdout).tls, true);
+
+    // With --ca-cert, HTTPS SSE watch delivers event
+    const watchOut = join(workDir, "tls-event.txt");
+    const watcher = spawn(
+      "python3",
+      [
+        CLI_PATH,
+        "--ca-cert",
+        caCrt,
+        "watch",
+        "--on-event-cmd",
+        `python3 -c 'import os,sys; open(sys.argv[1],"w").write(os.environ.get("BB_EVENT_SUMMARY",""))' ${JSON.stringify(watchOut)}`,
+      ],
+      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    try {
+      const deadline = Date.now() + 3000;
+      let summary = "";
+      while (Date.now() < deadline) {
+        try {
+          summary = await readFile(watchOut, "utf8");
+          if (summary.length > 0) break;
+        } catch {
+          // Wait for event
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      assert.equal(summary, "[thread.idle] TLS OK");
+    } finally {
+      watcher.kill("SIGTERM");
+    }
+  } finally {
+    tlsServer.closeAllConnections();
+    await new Promise<void>((resolve) => tlsServer.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });
   }
 });

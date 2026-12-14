@@ -11,15 +11,17 @@ Use the bundled zero-dependency CLI (`bb-remote.py`, located in the same directo
 
 The CLI reads credentials in priority order:
 
-1. Flags: `--url`, `--token`, `--config`
-2. Environment variables: `BB_REMOTE_URL`, `BB_REMOTE_TOKEN`, `BB_REMOTE_CONFIG`
+1. Flags: `--url`, `--token`, `--ca-cert`, `--config`
+2. Environment variables: `BB_REMOTE_URL`, `BB_REMOTE_TOKEN`, `BB_REMOTE_CA_CERT`, `BB_REMOTE_CONFIG`
 3. Config file (`0600`): `~/.config/bb-remote/config.json`:
    ```json
    {
      "url": "https://your-bb-host.example.com/api/v1/plugins/remote-bridge/http",
-     "token": "bbrb_tok_..."
+     "token": "bbrb_tok_...",
+     "caCert": "/path/to/private-ca.crt"
    }
    ```
+   (`caCert` is optional and only needed when connecting to an HTTPS bridge signed by a private root CA; TLS certificate and hostname/IP verification remain strictly enforced.)
 
 Never echo, commit, or pass tokens in URL query strings (`?token=` is rejected by the server).
 

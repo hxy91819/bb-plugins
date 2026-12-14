@@ -8,6 +8,7 @@ import http.client
 import json
 import mimetypes
 import os
+import ssl
 import subprocess
 import sys
 import time
@@ -22,9 +23,16 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "bb-remote" / "config.json"
 
 
 class BridgeClient:
-    def __init__(self, base_url: str, token: str) -> None:
+    def __init__(self, base_url: str, token: str, ca_cert: str | None = None) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token.strip()
+        self.ca_cert = ca_cert.strip() if ca_cert else None
+        self.ssl_context: ssl.SSLContext | None = None
+        if self.ca_cert:
+            ca_path = Path(self.ca_cert).expanduser()
+            if not ca_path.is_file():
+                raise SystemExit(f"CA certificate file not found: {ca_path}")
+            self.ssl_context = ssl.create_default_context(cafile=str(ca_path))
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "BridgeClient":
@@ -48,6 +56,11 @@ class BridgeClient:
             or os.environ.get("BB_REMOTE_TOKEN")
             or str(file_cfg.get("token") or "")
         ).strip()
+        ca_cert = (
+            args.ca_cert
+            or os.environ.get("BB_REMOTE_CA_CERT")
+            or str(file_cfg.get("caCert") or "")
+        ).strip() or None
 
         if not url:
             raise SystemExit(
@@ -57,7 +70,7 @@ class BridgeClient:
             raise SystemExit(
                 "Missing bearer token. Set BB_REMOTE_TOKEN, pass --token, or configure ~/.config/bb-remote/config.json"
             )
-        return cls(url, token)
+        return cls(url, token, ca_cert=ca_cert)
 
     def request_raw(
         self,
@@ -80,7 +93,7 @@ class BridgeClient:
             req_headers.update(headers)
         req = urllib.request.Request(full_url, data=body, headers=req_headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=self.ssl_context) as resp:
                 return resp.status, dict(resp.headers.items()), resp.read()
         except urllib.error.HTTPError as err:
             err_body = err.read().decode("utf-8", errors="replace")
@@ -141,7 +154,9 @@ class BridgeClient:
             conn: http.client.HTTPConnection | None = None
             try:
                 if is_https:
-                    conn = http.client.HTTPSConnection(host, port, timeout=read_timeout)
+                    conn = http.client.HTTPSConnection(
+                        host, port, timeout=read_timeout, context=self.ssl_context
+                    )
                 else:
                     conn = http.client.HTTPConnection(host, port, timeout=read_timeout)
 
@@ -302,6 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--url", help="Base URL of BB Remote Bridge (e.g. https://host/api/v1/plugins/remote-bridge/http)")
     parser.add_argument("--token", help="Bearer token (or set BB_REMOTE_TOKEN)")
+    parser.add_argument("--ca-cert", dest="ca_cert", help="Path to custom private CA PEM certificate for strict HTTPS verification (or set BB_REMOTE_CA_CERT)")
     parser.add_argument("--config", help="Path to JSON config file (default ~/.config/bb-remote/config.json)")
 
     sub = parser.add_subparsers(dest="command", required=True)
