@@ -4,7 +4,12 @@ import { basename, join, posix } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { TokenStore } from "../auth.js";
 import type { BridgeDatabase } from "../db.js";
-import { errorResponse, jsonResponse } from "../http-utils.js";
+import {
+  errorResponse,
+  isProjectAllowed,
+  jsonResponse,
+  projectForbiddenResponse,
+} from "../http-utils.js";
 import type { StagedFileAttachment } from "./threads.js";
 
 export interface FileRoutesDeps {
@@ -39,6 +44,23 @@ function contentDispositionAttachment(filename: string): string {
   return `attachment; filename="${safeAscii}"; filename*=UTF-8''${encoded}`;
 }
 
+function buildAttachmentResponse(
+  bytes: Uint8Array,
+  filename: string,
+  mimeType: string | undefined,
+): Response {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: {
+      "content-type": mimeType || "application/octet-stream",
+      "content-length": String(bytes.byteLength),
+      "content-disposition": contentDispositionAttachment(filename),
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 export function validateRelativeArtifactPath(raw: string | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -64,11 +86,6 @@ export function validateRelativeArtifactPath(raw: string | undefined): string | 
     return null;
   }
   return normalized;
-}
-
-function isProjectAllowed(allowed: string[], projectId: string): boolean {
-  if (allowed.length === 0) return true;
-  return allowed.includes(projectId);
 }
 
 export function createFileStaging(deps: FileRoutesDeps) {
@@ -104,11 +121,18 @@ export function createFileStaging(deps: FileRoutesDeps) {
   }
 
   async function pruneExpiredFiles(): Promise<void> {
-    const expired = listExpiredStmt.all(Date.now()) as Array<{
-      id: string;
-      storage_path: string;
-    }>;
+    if (!db.open) return;
+    let expired: Array<{ id: string; storage_path: string }>;
+    try {
+      expired = listExpiredStmt.all(Date.now()) as Array<{
+        id: string;
+        storage_path: string;
+      }>;
+    } catch {
+      return;
+    }
     for (const row of expired) {
+      if (!db.open) return;
       deleteFileStmt.run(row.id);
       await rm(row.storage_path, { force: true }).catch(() => undefined);
     }
@@ -146,7 +170,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
       if (!auth.ok) return auth.response;
 
       const maxBytes = Math.max(1024, await getMaxUploadBytes());
-      const defaultTtlSeconds = Math.max(30, await getFileTtlSeconds());
+      const defaultTtlSeconds = Math.max(1, await getFileTtlSeconds());
       const contentType = context.req.header("content-type") ?? "";
       const contentLengthHeader = context.req.header("content-length");
       if (contentLengthHeader) {
@@ -187,7 +211,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
         const overrideName = formData.get("filename");
         const ttlField = formData.get("ttlSeconds");
         if (typeof ttlField === "string") {
-          const parsedTtl = Number.parseInt(ttlField, 10);
+          const parsedTtl = Number.parseFloat(ttlField);
           if (Number.isFinite(parsedTtl) && parsedTtl > 0) {
             ttlSeconds = Math.min(parsedTtl, defaultTtlSeconds);
           }
@@ -202,6 +226,13 @@ export function createFileStaging(deps: FileRoutesDeps) {
       } else {
         mimeType =
           contentType.split(";")[0]?.trim() || "application/octet-stream";
+        const ttlHeader = context.req.header("x-file-ttl-seconds");
+        if (ttlHeader) {
+          const parsedTtl = Number.parseFloat(ttlHeader);
+          if (Number.isFinite(parsedTtl) && parsedTtl > 0) {
+            ttlSeconds = Math.min(parsedTtl, defaultTtlSeconds);
+          }
+        }
         bytes = new Uint8Array(await context.req.raw.arrayBuffer());
       }
 
@@ -221,7 +252,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
       const storagePath = join(stagingDir, fileId);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       const now = Date.now();
-      const expiresAt = now + ttlSeconds * 1000;
+      const expiresAt = now + Math.round(ttlSeconds * 1000);
 
       await writeFile(storagePath, bytes, { mode: 0o600 });
       insertFileStmt.run(
@@ -265,16 +296,11 @@ export function createFileStaging(deps: FileRoutesDeps) {
       if (!staged) {
         return errorResponse(404, "not_found", "File not found or expired");
       }
-      return new Response(new Uint8Array(staged.bytes), {
-        status: 200,
-        headers: {
-          "content-type": staged.mimeType || "application/octet-stream",
-          "content-length": String(staged.bytes.byteLength),
-          "content-disposition": contentDispositionAttachment(staged.filename),
-          "x-content-type-options": "nosniff",
-          "cache-control": "no-store",
-        },
-      });
+      return buildAttachmentResponse(
+        staged.bytes,
+        staged.filename,
+        staged.mimeType,
+      );
     },
     { auth: "none" },
   );
@@ -296,11 +322,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
       const thread = await bb.sdk.threads.get({ threadId });
       const allowed = await getAllowedProjectIds();
       if (!isProjectAllowed(allowed, thread.projectId)) {
-        return errorResponse(
-          403,
-          "project_forbidden",
-          `Project ${thread.projectId} is not in allowedProjectIds`,
-        );
+        return projectForbiddenResponse(thread.projectId);
       }
       const listing = await bb.sdk.threads.storageFiles({ threadId });
       return jsonResponse({ ok: true, threadId, ...listing });
@@ -334,11 +356,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
       const thread = await bb.sdk.threads.get({ threadId });
       const allowed = await getAllowedProjectIds();
       if (!isProjectAllowed(allowed, thread.projectId)) {
-        return errorResponse(
-          403,
-          "project_forbidden",
-          `Project ${thread.projectId} is not in allowedProjectIds`,
-        );
+        return projectForbiddenResponse(thread.projectId);
       }
       const location = await bb.sdk.threads.storageLocation({ threadId });
       const readResult = await bb.sdk.files.read({
@@ -351,16 +369,7 @@ export function createFileStaging(deps: FileRoutesDeps) {
           ? Buffer.from(readResult.content, "base64")
           : Buffer.from(readResult.content, "utf8");
       const filename = sanitizeFilename(posix.basename(safeRelPath));
-      return new Response(new Uint8Array(bytes), {
-        status: 200,
-        headers: {
-          "content-type": readResult.mimeType || "application/octet-stream",
-          "content-length": String(bytes.byteLength),
-          "content-disposition": contentDispositionAttachment(filename),
-          "x-content-type-options": "nosniff",
-          "cache-control": "no-store",
-        },
-      });
+      return buildAttachmentResponse(bytes, filename, readResult.mimeType);
     },
     { auth: "none" },
   );

@@ -66,6 +66,14 @@ function summarizeEvent(
   return `[${eventType}] ${label}${snippet}`;
 }
 
+interface ThreadLike {
+  id: string;
+  projectId: string;
+  title: string | null;
+  status: string;
+  originPluginId: string | null;
+}
+
 export function createEventBus(deps: {
   bb: BbPluginApi;
   db: BridgeDatabase;
@@ -74,6 +82,7 @@ export function createEventBus(deps: {
 }) {
   const { bb, db, getRetentionCount, getAllowedProjectIds } = deps;
   const listeners = new Set<(event: BridgeEvent) => void>();
+  const threadOriginTags = new Map<string, string>();
 
   const insertStmt = db.prepare(
     `INSERT INTO events (event_type, thread_id, project_id, origin_tag, payload_json, created_at)
@@ -94,6 +103,14 @@ export function createEventBus(deps: {
        SELECT COALESCE(MAX(cursor), 0) - ? FROM events
      )`,
   );
+
+  function setThreadOriginTag(threadId: string, originTag: string): void {
+    threadOriginTags.set(threadId, originTag);
+    if (threadOriginTags.size > 2000) {
+      const oldestKey = threadOriginTags.keys().next().value;
+      if (oldestKey) threadOriginTags.delete(oldestKey);
+    }
+  }
 
   function rowToEvent(row: EventDbRow): BridgeEvent {
     const parsed = JSON.parse(row.payload_json) as {
@@ -193,6 +210,30 @@ export function createEventBus(deps: {
     return event;
   }
 
+  async function recordThreadEvent(
+    type: string,
+    thread: ThreadLike,
+    detail?: string | null,
+    extraPayload?: Record<string, unknown>,
+  ): Promise<BridgeEvent | null> {
+    const originTag =
+      threadOriginTags.get(thread.id) ?? thread.originPluginId ?? null;
+    return recordEvent({
+      type,
+      threadId: thread.id,
+      projectId: thread.projectId,
+      originTag,
+      summary: summarizeEvent(type, thread.title, thread.id, detail),
+      payload: {
+        threadId: thread.id,
+        projectId: thread.projectId,
+        title: thread.title,
+        status: thread.status,
+        ...extraPayload,
+      },
+    });
+  }
+
   function subscribe(listener: (event: BridgeEvent) => void): () => void {
     listeners.add(listener);
     return () => {
@@ -201,127 +242,38 @@ export function createEventBus(deps: {
   }
 
   bb.events.on("thread.created", async ({ thread }) => {
-    await recordEvent({
-      type: "thread.created",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent("thread.created", thread.title, thread.id),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-      },
-    });
+    await recordThreadEvent("thread.created", thread);
   });
 
   bb.events.on("thread.active", async ({ thread }) => {
-    await recordEvent({
-      type: "thread.active",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent("thread.active", thread.title, thread.id),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-      },
-    });
+    await recordThreadEvent("thread.active", thread);
   });
 
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
-    await recordEvent({
-      type: "thread.idle",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent(
-        "thread.idle",
-        thread.title,
-        thread.id,
-        lastAssistantText,
-      ),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-        lastAssistantText: lastAssistantText ?? null,
-      },
+    await recordThreadEvent("thread.idle", thread, lastAssistantText, {
+      lastAssistantText: lastAssistantText ?? null,
     });
   });
 
   bb.events.on("thread.failed", async ({ thread, error }) => {
-    await recordEvent({
-      type: "thread.failed",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent("thread.failed", thread.title, thread.id, error),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-        error: error ?? null,
-      },
+    await recordThreadEvent("thread.failed", thread, error, {
+      error: error ?? null,
     });
   });
 
   bb.events.on("interaction.pending", async ({ thread, interaction }) => {
-    await recordEvent({
-      type: "interaction.pending",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent(
-        "interaction.pending",
-        thread.title,
-        thread.id,
-        interaction.id,
-      ),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        interaction,
-      },
+    await recordThreadEvent("interaction.pending", thread, interaction.id, {
+      interaction,
     });
   });
 
   bb.events.on("thread.archived", async ({ thread }) => {
-    await recordEvent({
-      type: "thread.archived",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent("thread.archived", thread.title, thread.id),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-      },
-    });
+    await recordThreadEvent("thread.archived", thread);
   });
 
   bb.events.on("thread.deleted", async ({ thread }) => {
-    await recordEvent({
-      type: "thread.deleted",
-      threadId: thread.id,
-      projectId: thread.projectId,
-      originTag: thread.originPluginId,
-      summary: summarizeEvent("thread.deleted", thread.title, thread.id),
-      payload: {
-        threadId: thread.id,
-        projectId: thread.projectId,
-        title: thread.title,
-        status: thread.status,
-      },
-    });
+    await recordThreadEvent("thread.deleted", thread);
+    threadOriginTags.delete(thread.id);
   });
 
   return {
@@ -329,6 +281,7 @@ export function createEventBus(deps: {
     listAfter,
     subscribe,
     recordEvent,
+    setThreadOriginTag,
   };
 }
 

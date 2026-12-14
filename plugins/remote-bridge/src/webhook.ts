@@ -12,6 +12,18 @@ export const webhookTemplateSchema = z.enum([
 
 export type WebhookTemplate = z.infer<typeof webhookTemplateSchema>;
 
+type DeliveryStatus = "blocked" | "delivered" | "retrying" | "failed";
+
+interface DeliveryUpdate {
+  subscriptionId: string;
+  eventCursor: number;
+  status: DeliveryStatus;
+  attempts: number;
+  nextAttemptAt: number | null;
+  lastStatusCode: number | null;
+  lastError: string | null;
+}
+
 export interface WebhookSubscription {
   id: string;
   name: string;
@@ -96,8 +108,10 @@ export function createWebhookDispatcher(deps: {
   db: BridgeDatabase;
   eventBus: EventBus;
   getWebhookAllowlist: () => Promise<string>;
+  retryBaseDelayMs?: number;
 }) {
   const { db, eventBus, getWebhookAllowlist } = deps;
+  const retryBaseDelayMs = deps.retryBaseDelayMs ?? 500;
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
   let disposed = false;
 
@@ -130,8 +144,9 @@ export function createWebhookDispatcher(deps: {
     const rawHeaders = JSON.parse(row.headers_json) as Record<string, string>;
     const redactedHeaders: Record<string, string> = {};
     for (const key of Object.keys(rawHeaders)) {
-      redactedHeaders[key] =
-        /auth|token|secret|key/i.test(key) ? "[redacted]" : rawHeaders[key];
+      redactedHeaders[key] = /auth|token|secret|key/i.test(key)
+        ? "[redacted]"
+        : rawHeaders[key];
     }
     return {
       id: row.id,
@@ -155,7 +170,9 @@ export function createWebhookDispatcher(deps: {
     template: WebhookTemplate;
     headers?: Record<string, string>;
     hmacSecret?: string;
-  }): Promise<{ ok: true; subscription: WebhookSubscription } | { ok: false; reason: string }> {
+  }): Promise<
+    { ok: true; subscription: WebhookSubscription } | { ok: false; reason: string }
+  > {
     const allowlist = await getWebhookAllowlist();
     if (!isWebhookUrlAllowed(input.url, allowlist)) {
       return {
@@ -177,10 +194,9 @@ export function createWebhookDispatcher(deps: {
       input.hmacSecret ?? null,
       now,
     );
-    const created = listSubsStmt
-      .all()
-      .map((row) => row as SubscriptionDbRow)
-      .find((row) => row.id === id);
+    const created = (listSubsStmt.all() as SubscriptionDbRow[]).find(
+      (row) => row.id === id,
+    );
     if (!created) {
       return { ok: false, reason: "Failed to persist subscription" };
     }
@@ -195,25 +211,17 @@ export function createWebhookDispatcher(deps: {
     return deleteSubStmt.run(id).changes > 0;
   }
 
-  function safeUpsertDelivery(
-    subscriptionId: string,
-    eventCursor: number,
-    status: string,
-    attempts: number,
-    nextAttemptAt: number | null,
-    lastStatusCode: number | null,
-    lastError: string | null,
-  ): void {
+  function safeUpsertDelivery(update: DeliveryUpdate): void {
     if (disposed || !db.open) return;
     try {
       upsertDeliveryStmt.run(
-        subscriptionId,
-        eventCursor,
-        status,
-        attempts,
-        nextAttemptAt,
-        lastStatusCode,
-        lastError,
+        update.subscriptionId,
+        update.eventCursor,
+        update.status,
+        update.attempts,
+        update.nextAttemptAt,
+        update.lastStatusCode,
+        update.lastError,
         Date.now(),
       );
     } catch {
@@ -230,15 +238,15 @@ export function createWebhookDispatcher(deps: {
     const allowlist = await getWebhookAllowlist();
     if (disposed || !db.open) return;
     if (!isWebhookUrlAllowed(row.url, allowlist)) {
-      safeUpsertDelivery(
-        row.id,
-        event.cursor,
-        "blocked",
-        attempt,
-        null,
-        null,
-        "Blocked by webhookAllowlist",
-      );
+      safeUpsertDelivery({
+        subscriptionId: row.id,
+        eventCursor: event.cursor,
+        status: "blocked",
+        attempts: attempt,
+        nextAttemptAt: null,
+        lastStatusCode: null,
+        lastError: "Blocked by webhookAllowlist",
+      });
       return;
     }
 
@@ -267,15 +275,15 @@ export function createWebhookDispatcher(deps: {
         signal: AbortSignal.timeout(10_000),
       });
       if (response.ok) {
-        safeUpsertDelivery(
-          row.id,
-          event.cursor,
-          "delivered",
-          attempt,
-          null,
-          response.status,
-          null,
-        );
+        safeUpsertDelivery({
+          subscriptionId: row.id,
+          eventCursor: event.cursor,
+          status: "delivered",
+          attempts: attempt,
+          nextAttemptAt: null,
+          lastStatusCode: response.status,
+          lastError: null,
+        });
         return;
       }
       const retryable = response.status >= 500 || response.status === 429;
@@ -304,17 +312,16 @@ export function createWebhookDispatcher(deps: {
     if (disposed || !db.open) return;
     const maxAttempts = 4;
     if (retryable && attempt < maxAttempts) {
-      const delayMs = Math.min(30_000, 500 * 2 ** (attempt - 1));
-      const nextAt = Date.now() + delayMs;
-      safeUpsertDelivery(
-        row.id,
-        event.cursor,
-        "retrying",
-        attempt,
-        nextAt,
-        statusCode,
-        errorMessage,
-      );
+      const delayMs = Math.min(30_000, retryBaseDelayMs * 2 ** (attempt - 1));
+      safeUpsertDelivery({
+        subscriptionId: row.id,
+        eventCursor: event.cursor,
+        status: "retrying",
+        attempts: attempt,
+        nextAttemptAt: Date.now() + delayMs,
+        lastStatusCode: statusCode,
+        lastError: errorMessage,
+      });
       const timer = setTimeout(() => {
         activeTimers.delete(timer);
         void deliverAttempt(row, event, attempt + 1);
@@ -323,15 +330,15 @@ export function createWebhookDispatcher(deps: {
       activeTimers.add(timer);
       return;
     }
-    safeUpsertDelivery(
-      row.id,
-      event.cursor,
-      "failed",
-      attempt,
-      null,
-      statusCode,
-      errorMessage,
-    );
+    safeUpsertDelivery({
+      subscriptionId: row.id,
+      eventCursor: event.cursor,
+      status: "failed",
+      attempts: attempt,
+      nextAttemptAt: null,
+      lastStatusCode: statusCode,
+      lastError: errorMessage,
+    });
   }
 
   const unsubscribe = eventBus.subscribe((event) => {

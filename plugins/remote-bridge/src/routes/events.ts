@@ -13,10 +13,7 @@ import {
   parseCsvList,
   parseJsonBody,
 } from "../http-utils.js";
-import {
-  webhookTemplateSchema,
-  type WebhookDispatcher,
-} from "../webhook.js";
+import { webhookTemplateSchema, type WebhookDispatcher } from "../webhook.js";
 
 const createSubscriptionSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -25,6 +22,9 @@ const createSubscriptionSchema = z.object({
   threadId: z.string().trim().min(1).optional(),
   template: webhookTemplateSchema.default("generic"),
   headers: z.record(z.string(), z.string()).optional(),
+  authHeaderName: z.string().trim().min(1).max(120).optional(),
+  authHeaderValue: z.string().min(1).max(1024).optional(),
+  secret: z.string().min(8).max(256).optional(),
   hmacSecret: z.string().min(8).max(256).optional(),
 });
 
@@ -66,6 +66,38 @@ export function registerEventRoutes(deps: {
   const { bb, tokens, eventBus, webhooks, getAllowedProjectIds } = deps;
   const cleanups = new Set<() => void>();
 
+  async function buildFilter(
+    typesRaw: string | null | undefined,
+    threadIdRaw: string | null | undefined,
+  ): Promise<EventFilter> {
+    const types = parseCsvList(typesRaw);
+    const threadId = threadIdRaw?.trim() || undefined;
+    const allowedProjectIds = await getAllowedProjectIds();
+    return {
+      ...(types.length > 0 ? { types } : {}),
+      ...(threadId ? { threadId } : {}),
+      ...(allowedProjectIds.length > 0 ? { allowedProjectIds } : {}),
+    };
+  }
+
+  function subscribeWithReplay(
+    after: number,
+    filter: EventFilter,
+    emit: (event: BridgeEvent) => void,
+  ): () => void {
+    let lastSent = after;
+    const deliver = (event: BridgeEvent) => {
+      if (event.cursor > lastSent && matchesEventFilter(event, filter)) {
+        lastSent = event.cursor;
+        emit(event);
+      }
+    };
+    for (const event of eventBus.listAfter(after, filter, 500)) {
+      deliver(event);
+    }
+    return eventBus.subscribe(deliver);
+  }
+
   bb.http.route(
     "GET",
     "/v1/events/poll",
@@ -76,14 +108,10 @@ export function registerEventRoutes(deps: {
       const after = parseCursor(context.req.query("after"));
       const limit = parseLimit(context.req.query("limit"));
       const waitSeconds = parseWaitSeconds(context.req.query("wait"));
-      const types = parseCsvList(context.req.query("types"));
-      const threadId = context.req.query("threadId")?.trim() || undefined;
-      const allowedProjectIds = await getAllowedProjectIds();
-      const filter: EventFilter = {
-        ...(types.length > 0 ? { types } : {}),
-        ...(threadId ? { threadId } : {}),
-        ...(allowedProjectIds.length > 0 ? { allowedProjectIds } : {}),
-      };
+      const filter = await buildFilter(
+        context.req.query("types"),
+        context.req.query("threadId"),
+      );
 
       let events = eventBus.listAfter(after, filter, limit);
       if (events.length === 0 && waitSeconds > 0) {
@@ -132,22 +160,19 @@ export function registerEventRoutes(deps: {
       const after = parseCursor(
         context.req.header("last-event-id") ?? context.req.query("after"),
       );
-      const types = parseCsvList(context.req.query("types"));
-      const threadId = context.req.query("threadId")?.trim() || undefined;
-      const allowedProjectIds = await getAllowedProjectIds();
-      const filter: EventFilter = {
-        ...(types.length > 0 ? { types } : {}),
-        ...(threadId ? { threadId } : {}),
-        ...(allowedProjectIds.length > 0 ? { allowedProjectIds } : {}),
-      };
+      const filter = await buildFilter(
+        context.req.query("types"),
+        context.req.query("threadId"),
+      );
 
       const encoder = new TextEncoder();
-      let lastSentCursor = after;
       let teardown: (() => void) | null = null;
 
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           let closed = false;
+          let unsubscribe: (() => void) | null = null;
+
           const safeEnqueue = (chunk: string) => {
             if (closed) return;
             try {
@@ -161,7 +186,8 @@ export function registerEventRoutes(deps: {
             if (closed) return;
             closed = true;
             clearInterval(keepalive);
-            unsubscribe();
+            unsubscribe?.();
+            unsubscribe = null;
             context.req.raw.signal.removeEventListener("abort", closeStream);
             if (teardown) cleanups.delete(teardown);
             try {
@@ -182,23 +208,8 @@ export function registerEventRoutes(deps: {
             })}\n\n`,
           );
 
-          // Replay missed events first
-          const backlog = eventBus.listAfter(after, filter, 500);
-          for (const event of backlog) {
-            if (event.cursor > lastSentCursor) {
-              lastSentCursor = event.cursor;
-              safeEnqueue(formatSseFrame(event));
-            }
-          }
-
-          const unsubscribe = eventBus.subscribe((event) => {
-            if (
-              event.cursor > lastSentCursor &&
-              matchesEventFilter(event, filter)
-            ) {
-              lastSentCursor = event.cursor;
-              safeEnqueue(formatSseFrame(event));
-            }
+          unsubscribe = subscribeWithReplay(after, filter, (event) => {
+            safeEnqueue(formatSseFrame(event));
           });
 
           const keepalive = setInterval(() => {
@@ -239,15 +250,10 @@ export function registerEventRoutes(deps: {
             return;
           }
           const after = parseCursor(url.searchParams.get("after"));
-          const types = parseCsvList(url.searchParams.get("types"));
-          const threadId = url.searchParams.get("threadId")?.trim() || undefined;
-          const allowedProjectIds = await getAllowedProjectIds();
-          const filter: EventFilter = {
-            ...(types.length > 0 ? { types } : {}),
-            ...(threadId ? { threadId } : {}),
-            ...(allowedProjectIds.length > 0 ? { allowedProjectIds } : {}),
-          };
-          let lastSent = after;
+          const filter = await buildFilter(
+            url.searchParams.get("types"),
+            url.searchParams.get("threadId"),
+          );
           socket.send(
             JSON.stringify({
               type: "connected",
@@ -255,17 +261,8 @@ export function registerEventRoutes(deps: {
               after,
             }),
           );
-          for (const event of eventBus.listAfter(after, filter, 500)) {
-            if (event.cursor > lastSent) {
-              lastSent = event.cursor;
-              socket.send(JSON.stringify({ type: "event", event }));
-            }
-          }
-          unsubscribe = eventBus.subscribe((event) => {
-            if (event.cursor > lastSent && matchesEventFilter(event, filter)) {
-              lastSent = event.cursor;
-              socket.send(JSON.stringify({ type: "event", event }));
-            }
+          unsubscribe = subscribeWithReplay(after, filter, (event) => {
+            socket.send(JSON.stringify({ type: "event", event }));
           });
         },
         onClose() {
@@ -301,7 +298,20 @@ export function registerEventRoutes(deps: {
         createSubscriptionSchema.parse(raw),
       );
       if (!parsed.ok) return parsed.response;
-      const result = await webhooks.createSubscription(parsed.data);
+      const data = parsed.data;
+      const mergedHeaders: Record<string, string> = { ...(data.headers ?? {}) };
+      if (data.authHeaderName && data.authHeaderValue) {
+        mergedHeaders[data.authHeaderName] = data.authHeaderValue;
+      }
+      const result = await webhooks.createSubscription({
+        name: data.name,
+        url: data.url,
+        events: data.events,
+        threadId: data.threadId,
+        template: data.template,
+        headers: mergedHeaders,
+        hmacSecret: data.secret ?? data.hmacSecret,
+      });
       if (!result.ok) {
         return errorResponse(403, "webhook_forbidden", result.reason);
       }

@@ -54,3 +54,16 @@ export function parseCsvList(raw: string | undefined | null): string[] {
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
 }
+
+export function isProjectAllowed(allowed: string[], projectId: string): boolean {
+  if (allowed.length === 0) return true;
+  return allowed.includes(projectId);
+}
+
+export function projectForbiddenResponse(projectId: string): Response {
+  return errorResponse(
+    403,
+    "project_forbidden",
+    `Project ${projectId} is not in allowedProjectIds`,
+  );
+}

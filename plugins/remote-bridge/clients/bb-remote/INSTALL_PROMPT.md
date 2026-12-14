@@ -26,7 +26,6 @@ Steps:
      "token": "<BB_REMOTE_TOKEN>"
    }
    ```
-   If the bridge uses a self-signed internal TLS certificate, add `"insecure": true` only if I explicitly ask you to.
 4. Read the downloaded `SKILL.md` and run a smoke check:
    - `python3 <skill-dir>/bb-remote.py health`
    - `python3 <skill-dir>/bb-remote.py projects`

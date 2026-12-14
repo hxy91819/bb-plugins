@@ -115,6 +115,19 @@ export function createTokenStore(
     return result.changes > 0;
   }
 
+  function rotateToken(id: string): (TokenRecord & { token: string }) | null {
+    const existing = findByIdStmt.get(id) as TokenDbRow | undefined;
+    if (!existing || existing.revoked_at !== null) {
+      return null;
+    }
+    const scopes = z.array(scopeSchema).parse(JSON.parse(existing.scopes_json));
+    const rotateTx = db.transaction(() => {
+      revokeStmt.run(Date.now(), id);
+      return createToken({ name: existing.name, scopes });
+    });
+    return rotateTx();
+  }
+
   async function authenticateRequest(
     request: Request,
   ): Promise<{ ok: true; principal: AuthPrincipal } | { ok: false; response: Response }> {
@@ -219,6 +232,7 @@ export function createTokenStore(
     createToken,
     listTokens,
     revokeToken,
+    rotateToken,
     authenticateRequest,
     hasScope,
     requireAuth,

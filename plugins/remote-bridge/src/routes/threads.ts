@@ -3,9 +3,10 @@ import { z } from "zod";
 import type { TokenStore } from "../auth.js";
 import {
   errorResponse,
+  isProjectAllowed,
   jsonResponse,
-  parseCsvList,
   parseJsonBody,
+  projectForbiddenResponse,
 } from "../http-utils.js";
 
 export interface StagedFileAttachment {
@@ -20,12 +21,14 @@ export interface ThreadRoutesDeps {
   tokens: TokenStore;
   getAllowedProjectIds: () => Promise<string[]>;
   readStagedFile?: (fileId: string) => Promise<StagedFileAttachment | null>;
+  onThreadOriginTag?: (threadId: string, originTag: string) => void;
 }
 
 const spawnSchema = z.object({
   projectId: z.string().trim().min(1),
   prompt: z.string().min(1),
   title: z.string().trim().min(1).max(200).optional(),
+  environmentId: z.string().trim().min(1).optional(),
   providerId: z.string().trim().min(1).optional(),
   model: z.string().trim().min(1).optional(),
   reasoningLevel: z.string().trim().min(1).optional(),
@@ -37,9 +40,6 @@ const spawnSchema = z.object({
 const sendSchema = z.object({
   threadId: z.string().trim().min(1),
   message: z.string().min(1),
-  mode: z
-    .enum(["auto", "queue-if-active", "steer-if-active", "start", "steer"])
-    .optional(),
   fileIds: z.array(z.string().trim().min(1)).max(20).optional(),
   originTag: z.string().trim().min(1).max(120).optional(),
 });
@@ -53,11 +53,6 @@ const respondInteractionSchema = z.object({
   interactionId: z.string().trim().min(1),
   value: z.unknown(),
 });
-
-function isProjectAllowed(allowed: string[], projectId: string): boolean {
-  if (allowed.length === 0) return true;
-  return allowed.includes(projectId);
-}
 
 function parseOptionalInt(
   raw: string | undefined,
@@ -96,7 +91,9 @@ async function buildInputWithAttachments(
   text: string,
   fileIds: string[] | undefined,
   readStagedFile?: (fileId: string) => Promise<StagedFileAttachment | null>,
-): Promise<{ ok: true; blocks: PromptInputBlock[] } | { ok: false; response: Response }> {
+): Promise<
+  { ok: true; blocks: PromptInputBlock[] } | { ok: false; response: Response }
+> {
   const blocks: PromptInputBlock[] = [{ type: "text", text, mentions: [] }];
   if (!fileIds || fileIds.length === 0) {
     return { ok: true, blocks };
@@ -104,7 +101,11 @@ async function buildInputWithAttachments(
   if (!readStagedFile) {
     return {
       ok: false,
-      response: errorResponse(500, "files_unavailable", "File staging is not initialized"),
+      response: errorResponse(
+        500,
+        "files_unavailable",
+        "File staging is not initialized",
+      ),
     };
   }
   for (const fileId of fileIds) {
@@ -112,7 +113,11 @@ async function buildInputWithAttachments(
     if (!staged) {
       return {
         ok: false,
-        response: errorResponse(404, "file_not_found", `Staged file not found or expired: ${fileId}`),
+        response: errorResponse(
+          404,
+          "file_not_found",
+          `Staged file not found or expired: ${fileId}`,
+        ),
       };
     }
     const uploaded = await bb.sdk.projects.attachments.upload({
@@ -142,7 +147,13 @@ async function buildInputWithAttachments(
 }
 
 export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
-  const { bb, tokens, getAllowedProjectIds, readStagedFile } = deps;
+  const {
+    bb,
+    tokens,
+    getAllowedProjectIds,
+    readStagedFile,
+    onThreadOriginTag,
+  } = deps;
 
   async function requireAllowedThread(threadId: string) {
     const allowed = await getAllowedProjectIds();
@@ -150,11 +161,7 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     if (!isProjectAllowed(allowed, thread.projectId)) {
       return {
         ok: false as const,
-        response: errorResponse(
-          403,
-          "project_forbidden",
-          `Project ${thread.projectId} is not in allowedProjectIds`,
-        ),
+        response: projectForbiddenResponse(thread.projectId),
       };
     }
     return { ok: true as const, thread };
@@ -166,11 +173,8 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     async (context) => {
       const auth = await tokens.requireAuth(context, "threads:read");
       if (!auth.ok) return auth.response;
-      const includePersonal = parseBoolParam(context.req.query("includePersonal"));
       const allowed = await getAllowedProjectIds();
-      const allProjects = await bb.sdk.projects.list(
-        includePersonal ? { includePersonal: true } : undefined,
-      );
+      const allProjects = await bb.sdk.projects.list();
       const projects = allProjects.filter((project) =>
         isProjectAllowed(allowed, project.id),
       );
@@ -188,17 +192,16 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
       const projectId = context.req.query("projectId")?.trim() || undefined;
       const allowed = await getAllowedProjectIds();
       if (projectId && !isProjectAllowed(allowed, projectId)) {
-        return errorResponse(
-          403,
-          "project_forbidden",
-          `Project ${projectId} is not in allowedProjectIds`,
-        );
+        return projectForbiddenResponse(projectId);
       }
       const limit = parseOptionalInt(context.req.query("limit"), 1, 200);
       const offset = parseOptionalInt(context.req.query("offset"), 0, 100_000);
-      const archived = context.req.query("archived")
-        ? parseBoolParam(context.req.query("archived"))
-        : undefined;
+      const includeArchivedRaw =
+        context.req.query("includeArchived") ?? context.req.query("archived");
+      const archived =
+        includeArchivedRaw !== undefined
+          ? parseBoolParam(includeArchivedRaw)
+          : undefined;
       const includeHidden = parseBoolParam(context.req.query("includeHidden"));
       const allThreads = await bb.sdk.threads.list({
         ...(projectId ? { projectId } : {}),
@@ -278,17 +281,26 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
       const data = parsed.data;
       const allowed = await getAllowedProjectIds();
       if (!isProjectAllowed(allowed, data.projectId)) {
-        return errorResponse(
-          403,
-          "project_forbidden",
-          `Project ${data.projectId} is not in allowedProjectIds`,
-        );
+        return projectForbiddenResponse(data.projectId);
       }
 
-      const pluginMetadata = data.originTag
-        ? { originTag: data.originTag }
-        : undefined;
+      const environment = data.environmentId
+        ? { type: "reuse" as const, environmentId: data.environmentId }
+        : { type: "project-default" as const };
+      const sharedOptions = {
+        projectId: data.projectId,
+        environment,
+        ...(data.title ? { title: data.title } : {}),
+        ...(data.providerId ? { providerId: data.providerId } : {}),
+        ...(data.model ? { model: data.model } : {}),
+        ...(data.reasoningLevel ? { reasoningLevel: data.reasoningLevel } : {}),
+        ...(data.permissionMode ? { permissionMode: data.permissionMode } : {}),
+        ...(data.originTag
+          ? { pluginMetadata: { originTag: data.originTag } }
+          : {}),
+      };
 
+      let thread;
       if (data.fileIds && data.fileIds.length > 0) {
         const built = await buildInputWithAttachments(
           bb,
@@ -298,31 +310,20 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
           readStagedFile,
         );
         if (!built.ok) return built.response;
-        const thread = await bb.sdk.threads.spawn({
-          projectId: data.projectId,
-          environment: { type: "project-default" },
+        thread = await bb.sdk.threads.spawn({
+          ...sharedOptions,
           input: built.blocks,
-          ...(data.title ? { title: data.title } : {}),
-          ...(data.providerId ? { providerId: data.providerId } : {}),
-          ...(data.model ? { model: data.model } : {}),
-          ...(data.reasoningLevel ? { reasoningLevel: data.reasoningLevel } : {}),
-          ...(data.permissionMode ? { permissionMode: data.permissionMode } : {}),
-          ...(pluginMetadata ? { pluginMetadata } : {}),
         });
-        return jsonResponse({ ok: true, thread }, 201);
+      } else {
+        thread = await bb.sdk.threads.spawn({
+          ...sharedOptions,
+          prompt: data.prompt,
+        });
       }
 
-      const thread = await bb.sdk.threads.spawn({
-        projectId: data.projectId,
-        environment: { type: "project-default" },
-        prompt: data.prompt,
-        ...(data.title ? { title: data.title } : {}),
-        ...(data.providerId ? { providerId: data.providerId } : {}),
-        ...(data.model ? { model: data.model } : {}),
-        ...(data.reasoningLevel ? { reasoningLevel: data.reasoningLevel } : {}),
-        ...(data.permissionMode ? { permissionMode: data.permissionMode } : {}),
-        ...(pluginMetadata ? { pluginMetadata } : {}),
-      });
+      if (data.originTag) {
+        onThreadOriginTag?.(thread.id, data.originTag);
+      }
       return jsonResponse({ ok: true, thread }, 201);
     },
     { auth: "none" },
@@ -347,9 +348,12 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
         readStagedFile,
       );
       if (!built.ok) return built.response;
+      if (data.originTag) {
+        onThreadOriginTag?.(data.threadId, data.originTag);
+      }
       const result = await bb.sdk.threads.send({
         threadId: data.threadId,
-        mode: data.mode ?? "auto",
+        mode: "auto",
         input: built.blocks,
       });
       return jsonResponse({ ok: true, result });
@@ -416,8 +420,4 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     },
     { auth: "none" },
   );
-}
-
-export function getAllowedProjectIdsList(raw: string | undefined): string[] {
-  return parseCsvList(raw);
 }

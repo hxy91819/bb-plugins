@@ -11,8 +11,8 @@ Use the bundled zero-dependency CLI (`bb-remote.py`, located in the same directo
 
 The CLI reads credentials in priority order:
 
-1. Flags: `--url`, `--token`, `--insecure`
-2. Environment variables: `BB_REMOTE_URL`, `BB_REMOTE_TOKEN`, `BB_REMOTE_INSECURE=1`
+1. Flags: `--url`, `--token`, `--config`
+2. Environment variables: `BB_REMOTE_URL`, `BB_REMOTE_TOKEN`, `BB_REMOTE_CONFIG`
 3. Config file (`0600`): `~/.config/bb-remote/config.json`:
    ```json
    {

@@ -16,10 +16,7 @@ import {
 } from "./src/http-utils.js";
 import { registerEventRoutes } from "./src/routes/events.js";
 import { createFileStaging } from "./src/routes/files.js";
-import {
-  getAllowedProjectIdsList,
-  registerThreadRoutes,
-} from "./src/routes/threads.js";
+import { registerThreadRoutes } from "./src/routes/threads.js";
 import { createWebhookDispatcher } from "./src/webhook.js";
 
 const PLUGIN_VERSION = "0.1.0";
@@ -29,7 +26,7 @@ const createTokenSchema = z.object({
   scopes: z.array(scopeSchema).min(1),
 });
 
-const revokeTokenSchema = z.object({
+const tokenIdSchema = z.object({
   id: z.string().trim().min(1),
 });
 
@@ -65,7 +62,8 @@ export default function plugin(bb: BbPluginApi) {
     fileTtlSeconds: {
       type: "number",
       label: "Staged File TTL (seconds)",
-      description: "Retention period for uploaded files before expiration (default 24h).",
+      description:
+        "Retention period for uploaded files before expiration (default 24h).",
       default: 24 * 60 * 60,
     },
     eventRetentionCount: {
@@ -89,17 +87,40 @@ export default function plugin(bb: BbPluginApi) {
     return current.adminToken ?? "";
   });
 
-  const latestCursorStmt = db.prepare(
-    "SELECT COALESCE(MAX(cursor), 0) AS latest FROM events",
-  );
-  const getLatestCursor = () =>
-    (latestCursorStmt.get() as { latest: number }).latest;
+  const getAllowedProjectIds = async () =>
+    parseCsvList((await settings.get()).allowedProjectIds);
+
+  const eventBus = createEventBus({
+    bb,
+    db,
+    getRetentionCount: async () =>
+      (await settings.get()).eventRetentionCount ?? 5000,
+    getAllowedProjectIds,
+  });
+
+  const webhooks = createWebhookDispatcher({
+    db,
+    eventBus,
+    getWebhookAllowlist: async () =>
+      (await settings.get()).webhookAllowlist ?? "",
+  });
+
+  const fileStaging = createFileStaging({
+    bb,
+    db,
+    tokens,
+    getAllowedProjectIds,
+    getMaxUploadBytes: async () =>
+      (await settings.get()).maxUploadBytes ?? 50 * 1024 * 1024,
+    getFileTtlSeconds: async () =>
+      (await settings.get()).fileTtlSeconds ?? 24 * 60 * 60,
+  });
 
   bb.http.route(
     "GET",
     "/v1/health",
     async (context) => {
-      const auth = await tokens.requireAuth(context);
+      const auth = await tokens.requireAuth(context, "threads:read");
       if (!auth.ok) return auth.response;
       return jsonResponse({
         ok: true,
@@ -107,7 +128,7 @@ export default function plugin(bb: BbPluginApi) {
         version: PLUGIN_VERSION,
         tokenId: auth.principal.tokenId,
         scopes: auth.principal.scopes,
-        latestCursor: getLatestCursor(),
+        latestCursor: eventBus.getLatestCursor(),
       });
     },
     { auth: "none" },
@@ -142,57 +163,60 @@ export default function plugin(bb: BbPluginApi) {
 
   bb.http.route(
     "POST",
+    "/v1/tokens/rotate",
+    async (context) => {
+      const auth = await tokens.requireAuth(context, "admin");
+      if (!auth.ok) return auth.response;
+      const parsed = await parseJsonBody(context, (raw) =>
+        tokenIdSchema.parse(raw),
+      );
+      if (!parsed.ok) return parsed.response;
+      const rotated = tokens.rotateToken(parsed.data.id);
+      if (!rotated) {
+        return errorResponse(
+          404,
+          "not_found",
+          "Token not found or already revoked",
+        );
+      }
+      return jsonResponse({
+        ok: true,
+        revokedId: parsed.data.id,
+        ...rotated,
+      });
+    },
+    { auth: "none" },
+  );
+
+  bb.http.route(
+    "POST",
     "/v1/tokens/revoke",
     async (context) => {
       const auth = await tokens.requireAuth(context, "admin");
       if (!auth.ok) return auth.response;
       const parsed = await parseJsonBody(context, (raw) =>
-        revokeTokenSchema.parse(raw),
+        tokenIdSchema.parse(raw),
       );
       if (!parsed.ok) return parsed.response;
       const revoked = tokens.revokeToken(parsed.data.id);
       if (!revoked) {
-        return errorResponse(404, "not_found", "Token not found or already revoked");
+        return errorResponse(
+          404,
+          "not_found",
+          "Token not found or already revoked",
+        );
       }
       return jsonResponse({ ok: true, id: parsed.data.id, revoked: true });
     },
     { auth: "none" },
   );
 
-  const getAllowedProjectIds = async () =>
-    getAllowedProjectIdsList((await settings.get()).allowedProjectIds);
-
-  const eventBus = createEventBus({
-    bb,
-    db,
-    getRetentionCount: async () =>
-      (await settings.get()).eventRetentionCount ?? 5000,
-    getAllowedProjectIds,
-  });
-
-  const webhooks = createWebhookDispatcher({
-    db,
-    eventBus,
-    getWebhookAllowlist: async () =>
-      (await settings.get()).webhookAllowlist ?? "",
-  });
-
-  const fileStaging = createFileStaging({
-    bb,
-    db,
-    tokens,
-    getAllowedProjectIds,
-    getMaxUploadBytes: async () =>
-      (await settings.get()).maxUploadBytes ?? 50 * 1024 * 1024,
-    getFileTtlSeconds: async () =>
-      (await settings.get()).fileTtlSeconds ?? 24 * 60 * 60,
-  });
-
   registerThreadRoutes({
     bb,
     tokens,
     getAllowedProjectIds,
     readStagedFile: fileStaging.readStagedFile,
+    onThreadOriginTag: eventBus.setThreadOriginTag,
   });
 
   const eventRoutes = registerEventRoutes({
@@ -206,21 +230,21 @@ export default function plugin(bb: BbPluginApi) {
   bb.background.service("remote-bridge-lifecycle", {
     start(signal) {
       return new Promise<void>((resolve) => {
-        if (signal.aborted) {
+        const cleanup = () => {
+          clearInterval(pruneTimer);
           eventRoutes.dispose();
           webhooks.dispose();
           resolve();
+        };
+        const pruneTimer = setInterval(() => {
+          void fileStaging.pruneExpiredFiles();
+        }, 5 * 60 * 1000);
+        pruneTimer.unref?.();
+        if (signal.aborted) {
+          cleanup();
           return;
         }
-        signal.addEventListener(
-          "abort",
-          () => {
-            eventRoutes.dispose();
-            webhooks.dispose();
-            resolve();
-          },
-          { once: true },
-        );
+        signal.addEventListener("abort", cleanup, { once: true });
       });
     },
   });
@@ -231,9 +255,9 @@ export default function plugin(bb: BbPluginApi) {
     commands: [
       {
         name: "token",
-        summary: "Create, list, or revoke scoped Remote Bridge bearer tokens",
+        summary: "Create, list, rotate, or revoke scoped Remote Bridge bearer tokens",
         usage:
-          "bb remote-bridge token <create|list|revoke> [--name <name>] [--scopes <csv>] [--json]",
+          "bb remote-bridge token <create|list|rotate|revoke> [--name <name>] [--scopes <csv>] [--json]",
       },
     ],
     run(argv) {
@@ -244,7 +268,13 @@ export default function plugin(bb: BbPluginApi) {
         const scopesRaw = parseCliFlag(rest, "--scopes");
         const scopeStrings = scopesRaw
           ? parseCsvList(scopesRaw)
-          : ["threads:read", "threads:write", "files:read", "files:write", "events:read"];
+          : [
+              "threads:read",
+              "threads:write",
+              "files:read",
+              "files:write",
+              "events:read",
+            ];
         const parsedScopes = z.array(scopeSchema).min(1).safeParse(scopeStrings);
         if (!parsedScopes.success) {
           return {
@@ -272,14 +302,42 @@ export default function plugin(bb: BbPluginApi) {
             : `${list.map((t) => `${t.id}\t${t.name}\t${t.scopes.join(",")}\t${t.revokedAt ? "revoked" : "active"}`).join("\n")}\n`,
         };
       }
+      if (group === "token" && action === "rotate") {
+        const targetId = rest.find((arg) => !arg.startsWith("-"));
+        if (!targetId) {
+          return {
+            exitCode: 1,
+            stderr: "Usage: bb remote-bridge token rotate <token-id>\n",
+          };
+        }
+        const rotated = tokens.rotateToken(targetId);
+        if (!rotated) {
+          return {
+            exitCode: 1,
+            stderr: `Token not found or already revoked: ${targetId}\n`,
+          };
+        }
+        return {
+          exitCode: 0,
+          stdout: asJson
+            ? `${JSON.stringify({ ok: true, revokedId: targetId, ...rotated })}\n`
+            : `Rotated ${targetId} -> ${rotated.id} (${rotated.name})\nToken (shown once): ${rotated.token}\n`,
+        };
+      }
       if (group === "token" && action === "revoke") {
         const targetId = rest.find((arg) => !arg.startsWith("-"));
         if (!targetId) {
-          return { exitCode: 1, stderr: "Usage: bb remote-bridge token revoke <token-id>\n" };
+          return {
+            exitCode: 1,
+            stderr: "Usage: bb remote-bridge token revoke <token-id>\n",
+          };
         }
         const revoked = tokens.revokeToken(targetId);
         if (!revoked) {
-          return { exitCode: 1, stderr: `Token not found or already revoked: ${targetId}\n` };
+          return {
+            exitCode: 1,
+            stderr: `Token not found or already revoked: ${targetId}\n`,
+          };
         }
         return {
           exitCode: 0,
@@ -291,7 +349,7 @@ export default function plugin(bb: BbPluginApi) {
       return {
         exitCode: 1,
         stderr:
-          "Usage: bb remote-bridge token <create|list|revoke> [options]\n",
+          "Usage: bb remote-bridge token <create|list|rotate|revoke> [options]\n",
       };
     },
   });

@@ -117,14 +117,72 @@ test("enforces header-only auth, rejects query tokens, manages scoped tokens acr
     });
     assert.equal(readerAdmin.status, 403);
 
+    // Token without threads:read is forbidden on /v1/health
+    const filesOnlyRes = await harness.behavior.fetchHttp("POST", "/v1/tokens", {
+      headers: {
+        ...bearer(BOOTSTRAP_ADMIN_TOKEN),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name: "uploader", scopes: ["files:write"] }),
+    });
+    const filesOnlyToken = (
+      (await filesOnlyRes.json()) as { token: string }
+    ).token;
+    assert.equal(
+      (
+        await harness.behavior.fetchHttp("GET", "/v1/health", {
+          headers: bearer(filesOnlyToken),
+        })
+      ).status,
+      403,
+    );
+
+    // Rotate token via HTTP: old token invalidated immediately, new token keeps scopes
+    const rotateRes = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/tokens/rotate",
+      {
+        headers: {
+          ...bearer(BOOTSTRAP_ADMIN_TOKEN),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ id: created.id }),
+      },
+    );
+    assert.equal(rotateRes.status, 200);
+    const rotated = (await rotateRes.json()) as {
+      id: string;
+      token: string;
+      revokedId: string;
+      scopes: string[];
+    };
+    assert.equal(rotated.revokedId, created.id);
+    assert.deepEqual(rotated.scopes, ["threads:read", "events:read"]);
+    assert.equal(
+      (
+        await harness.behavior.fetchHttp("GET", "/v1/health", {
+          headers: bearer(created.token),
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (
+        await harness.behavior.fetchHttp("GET", "/v1/health", {
+          headers: bearer(rotated.token),
+        })
+      ).status,
+      200,
+    );
+
     // Tokens survive plugin reload
     ({ harness } = await harness.lifecycle.reload(plugin));
     const afterReload = await harness.behavior.fetchHttp("GET", "/v1/health", {
-      headers: bearer(created.token),
+      headers: bearer(rotated.token),
     });
     assert.equal(afterReload.status, 200);
 
-    // Local BB CLI can create, list, and revoke tokens
+    // Local BB CLI can create, list, rotate, and revoke tokens
     const cliCreate = await harness.behavior.runCli([
       "token",
       "create",
@@ -141,10 +199,33 @@ test("enforces header-only auth, rejects query tokens, manages scoped tokens acr
       scopes: string[];
     };
     assert.match(cliToken.token, /^bbrb_/);
-    const cliHealth = await harness.behavior.fetchHttp("GET", "/v1/health", {
-      headers: bearer(cliToken.token),
-    });
-    assert.equal(cliHealth.status, 200);
+    const cliRotate = await harness.behavior.runCli([
+      "token",
+      "rotate",
+      cliToken.id,
+      "--json",
+    ]);
+    assert.equal(cliRotate.exitCode, 0, cliRotate.stderr);
+    const cliRotated = JSON.parse(cliRotate.stdout) as {
+      id: string;
+      token: string;
+    };
+    assert.equal(
+      (
+        await harness.behavior.fetchHttp("GET", "/v1/health", {
+          headers: bearer(cliToken.token),
+        })
+      ).status,
+      401,
+    );
+    assert.equal(
+      (
+        await harness.behavior.fetchHttp("GET", "/v1/health", {
+          headers: bearer(cliRotated.token),
+        })
+      ).status,
+      200,
+    );
 
     // Revoking invalidates token immediately
     const revokeRes = await harness.behavior.fetchHttp(
@@ -155,26 +236,26 @@ test("enforces header-only auth, rejects query tokens, manages scoped tokens acr
           ...bearer(BOOTSTRAP_ADMIN_TOKEN),
           "content-type": "application/json",
         },
-        body: JSON.stringify({ id: created.id }),
+        body: JSON.stringify({ id: rotated.id }),
       },
     );
     assert.equal(revokeRes.status, 200);
     const afterRevoke = await harness.behavior.fetchHttp("GET", "/v1/health", {
-      headers: bearer(created.token),
+      headers: bearer(rotated.token),
     });
     assert.equal(afterRevoke.status, 401);
 
     const cliRevoke = await harness.behavior.runCli([
       "token",
       "revoke",
-      cliToken.id,
+      cliRotated.id,
       "--json",
     ]);
     assert.equal(cliRevoke.exitCode, 0, cliRevoke.stderr);
     const cliAfterRevoke = await harness.behavior.fetchHttp(
       "GET",
       "/v1/health",
-      { headers: bearer(cliToken.token) },
+      { headers: bearer(cliRotated.token) },
     );
     assert.equal(cliAfterRevoke.status, 401);
   } finally {
@@ -269,10 +350,10 @@ test("lists projects and threads, dispatches spawn/send/stop/interactions, and e
       ["proj_allowed"],
     );
 
-    // Threads filtered by allowedProjectIds
+    // Threads filtered by allowedProjectIds and supports includeArchived
     const threadsRes = await harness.behavior.fetchHttp(
       "GET",
-      "/v1/threads?limit=10",
+      "/v1/threads?limit=10&includeArchived=1",
       { headers: bearer(readToken) },
     );
     assert.equal(threadsRes.status, 200);
@@ -283,6 +364,11 @@ test("lists projects and threads, dispatches spawn/send/stop/interactions, and e
     assert.deepEqual(
       threadsBody.threads.map((t) => t.id),
       ["thr_allowed_1"],
+    );
+    assert.equal(
+      (harness.sdk.callsTo("threads.list")[0][0] as { archived?: boolean })
+        .archived,
+      true,
     );
 
     // Get allowed thread with timeline + output
@@ -343,7 +429,7 @@ test("lists projects and threads, dispatches spawn/send/stop/interactions, and e
     );
     assert.equal(blockedSpawn.status, 403);
 
-    // Allowed spawn succeeds and forwards prompt/title/provider/model
+    // Allowed spawn succeeds and forwards prompt/title/environmentId/originTag
     const spawnRes = await harness.behavior.fetchHttp(
       "POST",
       "/v1/threads/spawn",
@@ -356,6 +442,7 @@ test("lists projects and threads, dispatches spawn/send/stop/interactions, and e
           projectId: "proj_allowed",
           prompt: "Summarize PR #12",
           title: "PR #12 Review",
+          environmentId: "env_custom_1",
           originTag: "external-agent",
         }),
       },
@@ -364,6 +451,34 @@ test("lists projects and threads, dispatches spawn/send/stop/interactions, and e
     const spawned = (await spawnRes.json()) as { thread: { id: string } };
     assert.equal(spawned.thread.id, "thr_spawned_1");
     assert.equal(harness.sdk.callsTo("threads.spawn").length, 1);
+    assert.deepEqual(
+      (
+        harness.sdk.callsTo("threads.spawn")[0][0] as {
+          environment: unknown;
+        }
+      ).environment,
+      { type: "reuse", environmentId: "env_custom_1" },
+    );
+
+    // originTag from spawn propagates into emitted events
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        id: "thr_spawned_1",
+        projectId: "proj_allowed",
+      }),
+      lastAssistantText: "Done",
+    });
+    const originPoll = await harness.behavior.fetchHttp(
+      "GET",
+      "/v1/events/poll?threadId=thr_spawned_1",
+      { headers: bearer(BOOTSTRAP_ADMIN_TOKEN) },
+    );
+    const originEvents = (
+      (await originPoll.json()) as {
+        events: Array<{ originTag: string | null }>;
+      }
+    ).events;
+    assert.equal(originEvents[0]?.originTag, "external-agent");
 
     // Follow-up send, stop, interactions list & respond
     const sendRes = await harness.behavior.fetchHttp("POST", "/v1/thread/send", {
@@ -596,6 +711,24 @@ test("transfers files safely with sha256, size cap, TTL, attachment headers, spa
     assert.equal(artifactRes.headers.get("x-content-type-options"), "nosniff");
     assert.deepEqual(Buffer.from(await artifactRes.arrayBuffer()), htmlBytes);
 
+    // Expired TTL file returns 404 on download
+    const expiringForm = new FormData();
+    expiringForm.append("file", new Blob([Buffer.from("temp")], { type: "text/plain" }), "temp.txt");
+    expiringForm.append("ttlSeconds", "0.05");
+    const expiringRes = await harness.behavior.fetchHttp("POST", "/v1/files/upload", {
+      headers: bearer(BOOTSTRAP_ADMIN_TOKEN),
+      body: expiringForm,
+    });
+    assert.equal(expiringRes.status, 201);
+    const expiringId = ((await expiringRes.json()) as { fileId: string }).fileId;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    const afterExpiry = await harness.behavior.fetchHttp(
+      "GET",
+      `/v1/files/download?id=${expiringId}`,
+      { headers: bearer(BOOTSTRAP_ADMIN_TOKEN) },
+    );
+    assert.equal(afterExpiry.status, 404);
+
     // Path traversal attempts rejected with 400
     for (const badPath of [
       "../etc/passwd",
@@ -743,24 +876,56 @@ test("records durable cursor events across reload and delivers via poll, long-po
     assert.ok(sseText.includes("Report ready!"), sseText);
     assert.ok(sseText.includes("Provider timed out"), sseText);
     assert.ok(sseText.includes("Live SSE update"), sseText);
+
+    // WebSocket replays missed events and streams live events
+    const ws = await harness.behavior.experimental_openWebSocket(
+      `/v1/events/ws?after=${poll1Body.events[0].cursor}`,
+      { headers: bearer(BOOTSTRAP_ADMIN_TOKEN) },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await harness.behavior.emitThreadEvent("thread.active", {
+      thread: allowedThread,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const wsMessages = ws.sent.map((m) => String(m));
+    assert.ok(
+      wsMessages.some((m) => m.includes('"type":"connected"')),
+      `WS sent: ${wsMessages.join("\n")}`,
+    );
+    assert.ok(
+      wsMessages.some((m) => m.includes("Report ready!")),
+      `WS sent: ${wsMessages.join("\n")}`,
+    );
+    assert.ok(
+      wsMessages.some((m) => m.includes('"type":"thread.active"')),
+      `WS sent: ${wsMessages.join("\n")}`,
+    );
+    await ws.close();
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("enforces webhook allowlist and delivers signed idempotent webhooks for matching events", async () => {
+test("enforces webhook allowlist and delivers signed idempotent webhooks with transient retry", async () => {
   const received: Array<{
     headers: Record<string, string | string[] | undefined>;
     body: string;
   }> = [];
+  let attemptCount = 0;
   const receiver = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
+      attemptCount += 1;
       received.push({
         headers: req.headers,
         body: Buffer.concat(chunks).toString("utf8"),
       });
+      if (attemptCount === 1) {
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "temporary_unavailable" }));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
     });
@@ -795,7 +960,7 @@ test("enforces webhook allowlist and delivers signed idempotent webhooks for mat
     );
     assert.equal(blockedSub.status, 403);
 
-    // Allowed origin accepted
+    // Allowed origin accepted using spec fields (secret, authHeaderName, authHeaderValue)
     const subSecret = "webhook-hmac-secret-test";
     const subRes = await harness.behavior.fetchHttp(
       "POST",
@@ -810,8 +975,9 @@ test("enforces webhook allowlist and delivers signed idempotent webhooks for mat
           url: hookUrl,
           events: ["thread.idle"],
           template: "openclaw-wake",
-          hmacSecret: subSecret,
-          headers: { "x-custom-hook": "yes" },
+          secret: subSecret,
+          authHeaderName: "x-openclaw-token",
+          authHeaderValue: "hook-secret-value",
         }),
       },
     );
@@ -829,13 +995,18 @@ test("enforces webhook allowlist and delivers signed idempotent webhooks for mat
       lastAssistantText: "Audit finished cleanly",
     });
 
-    const deadline = Date.now() + 2000;
-    while (received.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    // Wait for initial 503 + automatic retry attempt 2
+    const deadline = Date.now() + 3000;
+    while (received.length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
     }
-    assert.equal(received.length, 1);
-    const delivery = received[0];
-    assert.equal(delivery.headers["x-custom-hook"], "yes");
+    assert.equal(received.length, 2);
+    assert.equal(
+      received[0].headers["idempotency-key"],
+      received[1].headers["idempotency-key"],
+    );
+    const delivery = received[1];
+    assert.equal(delivery.headers["x-openclaw-token"], "hook-secret-value");
     assert.match(
       String(delivery.headers["idempotency-key"] ?? ""),
       /^remote-bridge-\d+-/,
