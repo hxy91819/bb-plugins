@@ -1,0 +1,101 @@
+---
+name: bb-remote
+description: Control a remote BB instance via bb-remote.py (list projects and threads, dispatch tasks, exchange HTML/image/Word/PDF files, answer pending interactions, and subscribe to real-time SSE or polled lifecycle events). Use when the user asks to inspect, message, spawn, attach files to, or monitor threads on a remote BB host.
+---
+
+# BB Remote Bridge Skill
+
+Use the bundled zero-dependency CLI (`bb-remote.py`, located in the same directory as this `SKILL.md`) to interact with a remote BB instance running the optional `remote-bridge` plugin.
+
+## Configuration
+
+The CLI reads credentials in priority order:
+
+1. Flags: `--url`, `--token`, `--insecure`
+2. Environment variables: `BB_REMOTE_URL`, `BB_REMOTE_TOKEN`, `BB_REMOTE_INSECURE=1`
+3. Config file (`0600`): `~/.config/bb-remote/config.json`:
+   ```json
+   {
+     "url": "https://your-bb-host.example.com/api/v1/plugins/remote-bridge/http",
+     "token": "bbrb_tok_..."
+   }
+   ```
+
+Never echo, commit, or pass tokens in URL query strings (`?token=` is rejected by the server).
+
+## Core Workflows
+
+Assuming `CLI="python3 ~/.agents/skills/bb-remote/bb-remote.py"` (adjust to where this skill is installed):
+
+### 1. Check connectivity and discover projects/threads
+```bash
+$CLI health
+$CLI projects
+$CLI threads --limit 20
+$CLI threads --project <projectId> --limit 20
+$CLI thread <threadId> --timeline --timeline-limit 20
+$CLI output <threadId>
+```
+
+### 2. Dispatch a new task or follow up
+```bash
+$CLI spawn --project <projectId> --title "Analyze report" --prompt "Review the attached PDF and summarize risks."
+$CLI send <threadId> --message "Focus on section 3 and export an HTML summary."
+$CLI stop <threadId>
+```
+
+### 3. Exchange binary / rich files (HTML, images, Word, PDF)
+Upload a local file first to receive a `fileId` (and SHA-256 checksum), then pass `--file-id` to `spawn` or `send`:
+```bash
+$CLI upload ./brief.pdf
+# -> {"ok": true, "fileId": "fil_...", "sha256": "...", ...}
+
+$CLI spawn --project <projectId> --prompt "Summarize this PDF" --file-id fil_...
+```
+
+List and download files produced in a BB thread's storage directory:
+```bash
+$CLI thread-files <threadId>
+$CLI thread-download <threadId> reports/summary.html --output ./summary.html
+```
+
+Download a staged file by ID:
+```bash
+$CLI download <fileId> --output ./artifact.bin
+```
+
+### 4. Resolve pending interactions
+```bash
+$CLI interactions <threadId>
+$CLI respond <threadId> <interactionId> --value-json '{"approved": true}'
+```
+
+### 5. Real-time event subscription (SSE watch) & polling fallback
+
+**Preferred (real-time push over outbound SSE, works behind unidirectional networks and loopback-only gateways):**
+```bash
+$CLI watch \
+  --cursor-file ~/.local/state/bb-remote/events.cursor \
+  --types thread.idle,thread.failed,interaction.pending \
+  --on-event-cmd 'your-local-notify-command "$BB_EVENT_SUMMARY"'
+```
+
+For each event, `--on-event-cmd` receives the full JSON event on `stdin` plus environment variables:
+- `BB_EVENT_CURSOR`
+- `BB_EVENT_TYPE`
+- `BB_EVENT_THREAD_ID`
+- `BB_EVENT_PROJECT_ID`
+- `BB_EVENT_SUMMARY`
+
+Example hook for OpenClaw (replace `<session-key>` with your target session):
+```bash
+$CLI watch \
+  --cursor-file ~/.local/state/bb-remote/events.cursor \
+  --types thread.idle,thread.failed,interaction.pending \
+  --on-event-cmd 'openclaw system event --text "$BB_EVENT_SUMMARY" --mode now --session-key "<session-key>"'
+```
+
+**Fallback (cron / scheduled cursor polling):**
+```bash
+$CLI poll --cursor-file ~/.local/state/bb-remote/events.cursor --types thread.idle,thread.failed,interaction.pending
+```

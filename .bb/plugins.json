@@ -46,6 +46,10 @@
     {
       "name": "todo",
       "source": "./plugins/todo"
+    },
+    {
+      "name": "remote-bridge",
+      "source": "./plugins/remote-bridge"
     }
   ]
 }

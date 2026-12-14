@@ -1,0 +1,45 @@
+{
+  "name": "bb-plugin-remote-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Optional authenticated HTTP, file transfer, SSE/poll and webhook bridge for external agents and automation.",
+  "license": "MIT",
+  "author": "hxy91819",
+  "engines": {
+    "bb": ">=0.47.0",
+    "bbPluginSdk": ">=0.6.75 <0.7.0"
+  },
+  "bb": {
+    "name": "Remote Bridge",
+    "description": "Optional HTTP, file transfer, SSE/poll and webhook bridge for external agents and automation.",
+    "branding": {
+      "icon": "Link"
+    },
+    "server": "./server.ts",
+    "skills": []
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "https://github.com/hxy91819/bb/releases/download/fork-v0.47.0-20261029.1/bb-plugin-sdk-fork-v0.47.0-20261029.1.tgz",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "better-sqlite3": "^12.0.0",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.13.16",
+    "tsx": "^4.20.0",
+    "typescript": "^5.7.0"
+  },
+  "scripts": {
+    "build": "bb plugin build .",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test *.test.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hxy91819/bb-plugins.git",
+    "directory": "plugins/remote-bridge"
+  }
+}

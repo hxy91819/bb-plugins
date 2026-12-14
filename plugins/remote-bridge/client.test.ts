@@ -1,0 +1,291 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
+const CLI_PATH = join(PLUGIN_DIR, "clients/bb-remote/bb-remote.py");
+const TEST_TOKEN = "bbrb_tok_cli.secretvalue123";
+
+function runCli(
+  args: string[],
+  env: Record<string, string>,
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("python3", [CLI_PATH, ...args], {
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`CLI timed out: ${args.join(" ")}`));
+    }, 10_000);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
+
+test("bb-remote.py handles REST commands, binary upload/download sha256, cursor polling, and SSE watch reconnect with on-event-cmd", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "bb-remote-cli-test-"));
+  const storedFiles = new Map<string, { filename: string; bytes: Buffer }>();
+  let sseConnections = 0;
+  const seenLastEventIds: string[] = [];
+
+  const server = createServer((req, res) => {
+    const auth = req.headers.authorization;
+    if (auth !== `Bearer ${TEST_TOKEN}`) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: { code: "unauthorized" } }));
+      return;
+    }
+
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+
+    if (req.method === "GET" && url.pathname === "/v1/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({ ok: true, plugin: "remote-bridge", latestCursor: 2 }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/projects") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          projects: [{ id: "proj_1", name: "Demo" }],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/v1/files/upload") {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const bytes = Buffer.concat(chunks);
+        const filename = String(req.headers["x-filename"] ?? "file.bin");
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        storedFiles.set("fil_demo_1", { filename, bytes });
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            fileId: "fil_demo_1",
+            filename,
+            size: bytes.length,
+            sha256,
+          }),
+        );
+      });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/files/download") {
+      const id = url.searchParams.get("id") ?? "";
+      const file = storedFiles.get(id);
+      if (!file) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-disposition": `attachment; filename="${file.filename}"`,
+      });
+      res.end(file.bytes);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/events/poll") {
+      const after = Number.parseInt(url.searchParams.get("after") ?? "0", 10);
+      const events =
+        after < 1
+          ? [
+              {
+                cursor: 1,
+                type: "thread.idle",
+                threadId: "thr_poll",
+                summary: "[thread.idle] Poll demo",
+                payload: {},
+              },
+            ]
+          : [];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          events,
+          nextCursor: events.length ? 1 : after,
+          latestCursor: 1,
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/events/stream") {
+      sseConnections += 1;
+      const lastId = String(
+        req.headers["last-event-id"] ?? url.searchParams.get("after") ?? "0",
+      );
+      seenLastEventIds.push(lastId);
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+      });
+      res.write(`event: connected\ndata: {"ok":true}\n\n`);
+      if (sseConnections === 1) {
+        const ev1 = {
+          cursor: 1,
+          type: "thread.idle",
+          threadId: "thr_sse_1",
+          summary: "[thread.idle] First event",
+          payload: { lastAssistantText: "Done 1" },
+        };
+        res.write(
+          `id: 1\nevent: thread.idle\ndata: ${JSON.stringify(ev1)}\n\n`,
+        );
+        // Simulate server drop to exercise reconnect + Last-Event-ID
+        setTimeout(() => res.end(), 60);
+      } else {
+        const ev2 = {
+          cursor: 2,
+          type: "interaction.pending",
+          threadId: "thr_sse_2",
+          summary: "[interaction.pending] Needs decision",
+          payload: { interaction: { id: "int_9" } },
+        };
+        res.write(
+          `id: 2\nevent: interaction.pending\ndata: ${JSON.stringify(ev2)}\n\n`,
+        );
+      }
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    BB_REMOTE_URL: baseUrl,
+    BB_REMOTE_TOKEN: TEST_TOKEN,
+  };
+
+  try {
+    // 1. Health & projects
+    const health = await runCli(["health"], env);
+    assert.equal(health.status, 0, health.stderr);
+    assert.equal(JSON.parse(health.stdout).ok, true);
+
+    const projects = await runCli(["projects"], env);
+    assert.equal(projects.status, 0, projects.stderr);
+    assert.equal(JSON.parse(projects.stdout).projects[0].id, "proj_1");
+
+    // 2. Binary upload + download sha256 match
+    const sampleBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x42]);
+    const expectedSha = createHash("sha256").update(sampleBytes).digest("hex");
+    const uploadFile = join(workDir, "sample.pdf");
+    const downloadFile = join(workDir, "downloaded.pdf");
+    await writeFile(uploadFile, sampleBytes);
+
+    const upload = await runCli(["upload", uploadFile], env);
+    assert.equal(upload.status, 0, upload.stderr);
+    const uploadJson = JSON.parse(upload.stdout) as {
+      fileId: string;
+      sha256: string;
+    };
+    assert.equal(uploadJson.sha256, expectedSha);
+
+    const download = await runCli(
+      ["download", uploadJson.fileId, "--output", downloadFile],
+      env,
+    );
+    assert.equal(download.status, 0, download.stderr);
+    assert.deepEqual(await readFile(downloadFile), sampleBytes);
+
+    // 3. Poll with cursor file persistence
+    const pollCursor = join(workDir, "poll.cursor");
+    const poll1 = await runCli(["poll", "--cursor-file", pollCursor], env);
+    assert.equal(poll1.status, 0, poll1.stderr);
+    assert.equal(JSON.parse(poll1.stdout).events.length, 1);
+    assert.equal((await readFile(pollCursor, "utf8")).trim(), "1");
+
+    const poll2 = await runCli(["poll", "--cursor-file", pollCursor], env);
+    assert.equal(poll2.status, 0, poll2.stderr);
+    assert.equal(JSON.parse(poll2.stdout).events.length, 0);
+
+    // 4. SSE watch + reconnect with Last-Event-ID + --on-event-cmd
+    const watchCursor = join(workDir, "watch.cursor");
+    const hookLog = join(workDir, "hook-events.jsonl");
+    const onEventCmd = `python3 -c 'import os,sys,json; d=json.loads(sys.stdin.read()); open(sys.argv[1],"a").write(json.dumps({"cursor":os.environ.get("BB_EVENT_CURSOR"),"type":os.environ.get("BB_EVENT_TYPE"),"thread":os.environ.get("BB_EVENT_THREAD_ID"),"summary":os.environ.get("BB_EVENT_SUMMARY"),"raw_cursor":d["cursor"]})+"\\n")' ${JSON.stringify(hookLog)}`;
+
+    const watcher = spawn(
+      "python3",
+      [
+        CLI_PATH,
+        "watch",
+        "--cursor-file",
+        watchCursor,
+        "--reconnect-delay",
+        "0.1",
+        "--on-event-cmd",
+        onEventCmd,
+      ],
+      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    try {
+      const deadline = Date.now() + 4000;
+      let lines: string[] = [];
+      while (Date.now() < deadline) {
+        try {
+          const content = await readFile(hookLog, "utf8");
+          lines = content.trim().split("\n").filter(Boolean);
+          if (lines.length >= 2) break;
+        } catch {
+          // Wait for file creation
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      assert.equal(lines.length, 2, `Expected 2 hook events, got: ${lines}`);
+      const first = JSON.parse(lines[0]) as Record<string, unknown>;
+      const second = JSON.parse(lines[1]) as Record<string, unknown>;
+      assert.equal(first.cursor, "1");
+      assert.equal(first.type, "thread.idle");
+      assert.equal(second.cursor, "2");
+      assert.equal(second.type, "interaction.pending");
+      assert.equal((await readFile(watchCursor, "utf8")).trim(), "2");
+      assert.ok(seenLastEventIds.includes("1"), `Seen Last-Event-IDs: ${seenLastEventIds}`);
+    } finally {
+      watcher.kill("SIGTERM");
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(workDir, { recursive: true, force: true });
+  }
+});

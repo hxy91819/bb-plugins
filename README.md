@@ -15,6 +15,7 @@ BB 插件集合：团队身份、会话书签、ACP 图标，以及从个人 BB 
 | `composer-tools`    | `composer-tools`     | 移动端逐段删除引用与当前草稿清空                  |
 | `file-download`     | `file-download`      | 将 HTML 等本地文件原始字节下载到浏览器设备；入口与限制见[插件说明](plugins/file-download/README.md) |
 | `todo`              | `todo`               | 宏观待办、关联会话与会话胶囊；分级自治的 Agent 建议卡片见[插件说明](plugins/todo/README.md) |
+| `remote-bridge`     | `remote-bridge`      | **（可选）** 面向远端 Agent 的鉴权 HTTP/文件/SSE/轮询/Webhook 桥接，附零依赖通用 CLI 与 Skill，见[插件说明](plugins/remote-bridge/README.md) |
 
 ## 安装
 
