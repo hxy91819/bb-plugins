@@ -1292,6 +1292,17 @@ test("enforces dispatchOnly mode and routes tasks through configured dispatchCom
       dispatchOnly: true,
     },
     sdk: {
+      environments: {
+        list: async () => [
+          {
+            id: "env_default_dispatch",
+            projectId: "proj_dispatch",
+            isWorktree: false,
+            status: "ready",
+            lifecycle: { phase: "active" },
+          },
+        ],
+      },
       projects: {
         attachments: {
           upload: async ({ filename, mimeType, clientFile }) => {
@@ -1448,10 +1459,11 @@ if (dryRun) {
     const dryBody = (await dryRes.json()) as {
       ok: boolean;
       dryRun: boolean;
-      selection: { model: string };
+      selection: { model: string; environment: string | null };
     };
     assert.equal(dryBody.dryRun, true);
     assert.equal(dryBody.selection.model, "routed-model-for-simple");
+    assert.equal(dryBody.selection.environment, "env_default_dispatch");
 
     // Real dispatch creates thread via bb-dispatch and registers ownership for onlyOwned=1
     const dispRes = await harness.behavior.fetchHttp(

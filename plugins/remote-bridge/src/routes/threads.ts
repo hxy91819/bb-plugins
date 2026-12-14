@@ -415,6 +415,43 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
         return projectForbiddenResponse(data.projectId);
       }
 
+      let resolvedEnvironment = data.environmentId;
+      if (!resolvedEnvironment) {
+        try {
+          const envs = await bb.sdk.environments.list({
+            projectId: data.projectId,
+          });
+          const preferred =
+            envs.find(
+              (env) =>
+                env.lifecycle?.phase === "active" &&
+                env.status === "ready" &&
+                !env.isWorktree,
+            ) ??
+            envs.find((env) => env.lifecycle?.phase === "active") ??
+            envs[0];
+          if (preferred?.id) {
+            resolvedEnvironment = preferred.id;
+          }
+        } catch {
+          // Fall back to project default source path
+        }
+        if (!resolvedEnvironment) {
+          try {
+            const project = await bb.sdk.projects.get({
+              projectId: data.projectId,
+            });
+            const defaultSource =
+              project.sources.find((s) => s.isDefault) ?? project.sources[0];
+            if (defaultSource?.path) {
+              resolvedEnvironment = defaultSource.path;
+            }
+          } catch {
+            // Let dispatchCommand report if environment is still missing
+          }
+        }
+      }
+
       const useDryRun = Boolean(
         data.dryRun || (data.fileIds && data.fileIds.length > 0),
       );
@@ -436,8 +473,8 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
       if (data.title) {
         args.push("--title", data.title);
       }
-      if (data.environmentId) {
-        args.push("--environment", data.environmentId);
+      if (resolvedEnvironment) {
+        args.push("--environment", resolvedEnvironment);
       }
       if (data.permissionMode) {
         args.push("--permission-mode", data.permissionMode);
