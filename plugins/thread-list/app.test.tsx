@@ -258,6 +258,61 @@ afterEach(() => {
 });
 
 describe("thread-list plugin", () => {
+  it("applies the local motion switch immediately and remembers it after reload", async () => {
+    const pluginId = "motion-test";
+    const section = app.settingsSections.find((item) => item.id === "motion");
+    if (!section) throw new Error("Missing motion settings");
+    const { getByText } = render(
+      <div data-thread-window="test">
+        <span className="animate-shine">Working</span>
+      </div>,
+    );
+    const mask = () => getComputedStyle(getByText("Working")).maskImage;
+    const original = mask();
+    for (const enabled of [false, true]) {
+      const scripts = await mountPluginContentScripts(app, { pluginId });
+      const slot = renderSlot(section, {}, { pluginId });
+      try {
+        const control = slot.getByRole("switch", { name: "Reduce motion" });
+        expect(control.getAttribute("aria-checked")).toBe(String(enabled));
+        expect(mask()).toBe(enabled ? "none" : original);
+        fireEvent.click(control);
+        expect(control.getAttribute("aria-checked")).toBe(String(!enabled));
+        expect(mask()).toBe(enabled ? original : "none");
+      } finally {
+        slot.lifecycle.unmount();
+        await scripts.lifecycle.dispose();
+      }
+      expect(mask()).toBe(original);
+    }
+    localStorage.removeItem(`bb.${pluginId}.reduceMotion`);
+  });
+
+  it("keeps the motion switch usable when browser storage rejects writes", async () => {
+    const pluginId = "motion-private";
+    const section = app.settingsSections.find((item) => item.id === "motion");
+    if (!section) throw new Error("Missing motion settings");
+    const scripts = await mountPluginContentScripts(app, { pluginId });
+    const slot = renderSlot(section, {}, { pluginId });
+    const write = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    try {
+      const control = slot.getByRole("switch", { name: "Reduce motion" });
+      fireEvent.click(control);
+      expect(control.getAttribute("aria-checked")).toBe("true");
+      expect(slot.getByRole("status").textContent).toContain(
+        "until you reload",
+      );
+    } finally {
+      write.mockRestore();
+      slot.lifecycle.unmount();
+      await scripts.lifecycle.dispose();
+    }
+  });
+
   it.each([
     ["animate-spin", "animate-shine"],
     ["bb-motion-spin", "bb-motion-shine"],
