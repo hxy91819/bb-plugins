@@ -2,6 +2,8 @@
 
 BB 的 AGY 模型目录预热入口由集合维护；适配器实现继续来自 [antigravity-acp 个人 fork](https://github.com/hxy91819/antigravity-acp)，依赖锁定到已验收的完整 Git commit，保留同轮 steer 与 hook 支持。此目录不注册插件或 provider，因此不加入 `.bb/plugins.json`；注册仍由 `acp-extensions.customAgents` 负责。CodeBuddy 使用集合的 `plugins/acp-compat`。
 
+历史分叉需要 AGY 1.5.28 或更高版本。新注册时省略 fork 设置以自动探测能力。
+
 安装依赖：`npm ci --prefix tools/agy-launch --ignore-scripts`。需要本机已有 Bun 和登录后的 `agy` CLI，不运行依赖的 CLI 下载脚本。
 
 在执行 AGY 的主机上运行 `agy plugin install "$PWD/tools/agy-launch/node_modules/antigravity-acp/plugin"`（从集合根目录执行）。此插件为同轮 steer 提供回执，并将 BB 启动的 AGY 原生 `schedule` 请求引导到以当前线程为目标的 BB agent automation。

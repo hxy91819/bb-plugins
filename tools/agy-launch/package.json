@@ -5,6 +5,6 @@
   "type": "module",
   "license": "MIT",
   "dependencies": {
-    "antigravity-acp": "github:hxy91819/antigravity-acp#4a0fc08e68b49a300227f8692f172fa24a0ab7db"
+    "antigravity-acp": "https://codeload.github.com/hxy91819/antigravity-acp/tar.gz/68c78e53a2f78341b525446180782dedaee5778e"
   }
 }
