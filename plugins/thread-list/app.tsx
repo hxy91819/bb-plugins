@@ -36,8 +36,8 @@ export default definePluginApp((app) => {
       const list = '[data-bb-plugin="thread-list-extras"]';
       const hidden =
         ':where([inert], [aria-hidden="true"], [data-state="collapsed"])';
-      const icons = `${list} :is(.animate-spin, .motion-safe\\:animate-pulse)`;
-      const shine = `:is(${list}, [data-thread-window]) :is(.animate-shine, .animate-shine-icon)`;
+      const icons = `${list} :is(.animate-spin, .motion-safe\\:animate-pulse, .bb-motion-spin, .bb-motion-pulse)`;
+      const shine = `:is(${list}, [data-thread-window]) :is(.animate-shine, .animate-shine-icon, .bb-motion-shine)`;
       const staticShine = `
         -webkit-mask-image: none;
         mask-image: none;

@@ -14,6 +14,6 @@ Automation threads and their descendants appear in a collapsed **Automations** s
 
 On devices with a coarse primary pointer, or when the system requests reduced motion, running icons and the conversation's working labels stay visible without spinning, pulsing or shimmering. Hidden sidebar panels also stop animating on desktop. Status updates, unread markers and navigation keep their usual behavior.
 
-The `thread-activity-motion` content script installs one removable stylesheet. After a BB upgrade, check a running thread with the sidebar open and closed. Verify that `.animate-spin` in the plugin and `.animate-shine` in `[data-thread-window]` stay static on touch screens, and that normal animation returns on desktop with reduced motion off. If BB changes these markers, update the selectors in `app.tsx`. Once BB handles these cases itself, the registration can be removed.
+The `thread-activity-motion` content script installs one removable stylesheet. It covers the legacy `animate-*` cues and BB 0.52's `bb-motion-*` classes introduced in [#9223](https://github.com/get-bb/bb/pull/9223). BB owns offscreen detection. After an upgrade, check a running thread with the sidebar open and closed. Verify that status icons and working text stay static on touch screens and animate on desktop with reduced motion off. If BB changes these markers, update the selectors in `app.tsx`. Once BB handles these cases itself, the registration can be removed.
 
 Layout preferences and their CLI commands are documented in [the plugin skill](skills/thread-list/SKILL.md).

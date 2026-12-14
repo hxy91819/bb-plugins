@@ -258,52 +258,49 @@ afterEach(() => {
 });
 
 describe("thread-list plugin", () => {
-  it("stops hidden activity icons and restores host styles on reopen and unload", async () => {
-    const { container: panel } = render(
-      <>
-        <div data-bb-plugin="thread-list-extras">
-          <svg className="animate-spin" />
-          <svg>
-            <g className="animate-spin" />
-          </svg>
-        </div>
-        <svg className="animate-spin" />
-        <div data-thread-window="test">
-          <span className="animate-shine">Working</span>
-        </div>
-        <span className="animate-shine">Unrelated</span>
-      </>,
-    );
-    const animations = () =>
-      Array.from(
-        panel.querySelectorAll(".animate-spin"),
-        (icon) => getComputedStyle(icon).animation,
+  it.each([
+    ["animate-spin", "animate-shine"],
+    ["bb-motion-spin", "bb-motion-shine"],
+    ["bb-motion-pulse", "bb-motion-shine"],
+  ])(
+    "stops hidden %s and %s and restores host motion on reopen and unload",
+    async (icon, shine) => {
+      const { container: panel, getByText } = render(
+        <>
+          <div data-bb-plugin="thread-list-extras">
+            <span className={icon}>Running</span>
+          </div>
+          <div data-thread-window="test">
+            <span className={shine}>Working</span>
+          </div>
+          <span className={icon}>Unrelated</span>
+        </>,
       );
-    const masks = () =>
-      Array.from(
-        panel.querySelectorAll(".animate-shine"),
-        (label) => getComputedStyle(label).maskImage,
-      );
-    const original = animations();
-    const originalMasks = masks();
-    const scripts = await mountPluginContentScripts(app, {
-      pluginId: "thread-list-extras",
-    });
-    try {
-      panel.setAttribute("inert", "");
-      expect(animations()).toEqual(["none", "none", original[2]]);
-      expect(masks()).toEqual(["none", originalMasks[1]]);
-      panel.removeAttribute("inert");
-      expect(animations()).toEqual(original);
-      expect(masks()).toEqual(originalMasks);
-      panel.dataset.state = "collapsed";
-      expect(animations()).toEqual(["none", "none", original[2]]);
-    } finally {
-      await scripts.lifecycle.dispose();
-    }
-    expect(animations()).toEqual(original);
-    expect(masks()).toEqual(originalMasks);
-  });
+      const activity = () => ({
+        animation: getComputedStyle(getByText("Running")).animation,
+        mask: getComputedStyle(getByText("Working")).maskImage,
+      });
+      const original = activity();
+      const unrelated = getComputedStyle(getByText("Unrelated")).animation;
+      const scripts = await mountPluginContentScripts(app, {
+        pluginId: "thread-list-extras",
+      });
+      try {
+        panel.setAttribute("inert", "");
+        expect(activity()).toEqual({ animation: "none", mask: "none" });
+        expect(getComputedStyle(getByText("Unrelated")).animation).toBe(
+          unrelated,
+        );
+        panel.removeAttribute("inert");
+        expect(activity()).toEqual(original);
+        panel.dataset.state = "collapsed";
+        expect(activity()).toEqual({ animation: "none", mask: "none" });
+      } finally {
+        await scripts.lifecycle.dispose();
+      }
+      expect(activity()).toEqual(original);
+    },
+  );
 
   it.each([
     { organizationMode: "project" },
