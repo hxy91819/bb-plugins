@@ -345,7 +345,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_out = sub.add_parser("output", help="Get final assistant output of a thread")
     p_out.add_argument("id")
 
-    p_spawn = sub.add_parser("spawn", help="Spawn a new BB thread and dispatch a task")
+    p_spawn = sub.add_parser("spawn", help="Spawn a new BB thread directly (disabled when server enforces dispatchOnly)")
     p_spawn.add_argument("--project", required=True, dest="project_id")
     p_spawn.add_argument("--prompt")
     p_spawn.add_argument("--prompt-file")
@@ -357,6 +357,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_spawn.add_argument("--permission-mode", choices=["accept-edits", "auto", "full"])
     p_spawn.add_argument("--file-id", action="append", dest="file_ids", default=[])
     p_spawn.add_argument("--origin-tag")
+
+    p_dispatch = sub.add_parser("dispatch", help="Dispatch a new BB thread via server-side routing config (simple|medium|complex|advise)")
+    p_dispatch.add_argument("--project", required=True, dest="project_id")
+    p_dispatch.add_argument("--difficulty", choices=["simple", "medium", "complex"])
+    p_dispatch.add_argument("--purpose", choices=["work", "review", "advise"], default="work")
+    p_dispatch.add_argument("--advisor")
+    p_dispatch.add_argument("--task")
+    p_dispatch.add_argument("--task-file")
+    p_dispatch.add_argument("--title")
+    p_dispatch.add_argument("--environment", dest="environment_id")
+    p_dispatch.add_argument("--reasoning", dest="reasoning_level")
+    p_dispatch.add_argument("--permission-mode", choices=["accept-edits", "auto", "full"])
+    p_dispatch.add_argument("--file-id", action="append", dest="file_ids", default=[])
+    p_dispatch.add_argument("--origin-tag")
+    p_dispatch.add_argument("--dry-run", action="store_true")
 
     p_send = sub.add_parser("send", help="Send a follow-up message to an existing thread")
     p_send.add_argument("thread_id")
@@ -475,6 +490,28 @@ def main(argv: list[str] | None = None) -> None:
         if args.origin_tag:
             payload["originTag"] = args.origin_tag
         print_json(client.request_json("POST", "/v1/threads/spawn", json_body=payload))
+    elif cmd == "dispatch":
+        task = read_text_arg(args.task, args.task_file, "task")
+        payload = {"projectId": args.project_id, "task": task, "purpose": args.purpose}
+        if args.difficulty:
+            payload["difficulty"] = args.difficulty
+        if args.advisor:
+            payload["advisor"] = args.advisor
+        if args.title:
+            payload["title"] = args.title
+        if args.environment_id:
+            payload["environmentId"] = args.environment_id
+        if args.reasoning_level:
+            payload["reasoningLevel"] = args.reasoning_level
+        if args.permission_mode:
+            payload["permissionMode"] = args.permission_mode
+        if args.file_ids:
+            payload["fileIds"] = args.file_ids
+        if args.origin_tag:
+            payload["originTag"] = args.origin_tag
+        if args.dry_run:
+            payload["dryRun"] = True
+        print_json(client.request_json("POST", "/v1/threads/dispatch", json_body=payload))
     elif cmd == "send":
         message = read_text_arg(args.message, args.message_file, "message")
         payload = {"threadId": args.thread_id, "message": message}

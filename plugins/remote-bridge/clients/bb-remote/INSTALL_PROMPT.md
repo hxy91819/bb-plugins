@@ -35,8 +35,13 @@ Steps:
    - `python3 <skill-dir>/bb-remote.py projects`
 5. If `ENABLE_WATCHER` is `yes`:
    - Start a background SSE watcher using `bb-remote.py watch --only-owned` with `--cursor-file ~/.local/state/bb-remote/events.cursor` and `--types thread.idle,thread.failed,interaction.pending,custom.notify` (so you only get callbacks for threads spawned/claimed by this token plus explicit `custom.notify` pushes).
-   - Wire `--on-event-cmd` to this agent's local wakeup/notification command.
+   - Launch it detached from this session — do NOT run `watch` as a foreground exec step: agent-session runtimes (OpenClaw, Claude Code, etc.) reap child processes when the session turn ends, so `watch` receives `SIGTERM` and event listening silently stops (reproduced twice in an OpenClaw environment: one run survived 19 minutes, another only 1 minute).
+     - Linux/macOS: `mkdir -p ~/.local/state/bb-remote && nohup python3 <skill-dir>/bb-remote.py watch --only-owned --cursor-file ~/.local/state/bb-remote/events.cursor --types thread.idle,thread.failed,interaction.pending,custom.notify --on-event-cmd '...' > ~/.local/state/bb-remote/watch.log 2>&1 &` (or a `systemd --user` service / launchd agent for a permanent unit)
+     - Windows: a Scheduled Task or NSSM.
+   - Wire `--on-event-cmd` to this agent's local wakeup/notification command; keep the callback lightweight and wrap it in a timeout (e.g. `timeout 30 ...`; `gtimeout` via Homebrew on macOS) so a hung callback cannot stall the SSE read loop.
      - For OpenClaw: `--on-event-cmd 'openclaw system event --text "$BB_EVENT_SUMMARY" --mode now --session-key "<current-session-key>"'`
      - For other agents/environments: use the appropriate local notification or inbox command, or fall back to scheduled `bb-remote.py poll --only-owned --cursor-file ...`.
+   - After an unexpected `watch` exit, backfill the interrupted window with a one-shot `python3 <skill-dir>/bb-remote.py poll --only-owned --cursor-file ~/.local/state/bb-remote/events.cursor --types ...`, then restart `watch` with the same `--cursor-file` path — the persisted cursor resumes consumption without missing or replaying events.
+   - Verify: `ps aux | grep bb-remote` (Windows: `Get-Process python*`) to confirm the watcher outlives this session, and confirm the cursor file advances as events are consumed.
 6. Report back: installed skill path, `health` scopes & `latestCursor`, accessible project count, and watcher status (without revealing the token).
 ```

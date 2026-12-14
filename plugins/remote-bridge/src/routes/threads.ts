@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { BbPluginApi, JsonValue } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { TokenStore } from "../auth.js";
@@ -8,6 +10,14 @@ import {
   parseJsonBody,
   projectForbiddenResponse,
 } from "../http-utils.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface DispatchConfig {
+  command: string;
+  configPath: string;
+  dispatchOnly: boolean;
+}
 
 export interface StagedFileAttachment {
   id: string;
@@ -23,7 +33,42 @@ export interface ThreadRoutesDeps {
   readStagedFile?: (fileId: string) => Promise<StagedFileAttachment | null>;
   onThreadOriginTag?: (threadId: string, originTag: string) => void;
   onThreadOwned?: (threadId: string, tokenId: string, originTag?: string) => void;
+  getDispatchConfig?: () => Promise<DispatchConfig>;
 }
+
+const dispatchSchema = z
+  .object({
+    projectId: z.string().trim().min(1),
+    task: z.string().min(1),
+    difficulty: z.enum(["simple", "medium", "complex"]).optional(),
+    purpose: z.enum(["work", "review", "advise"]).default("work"),
+    advisor: z.string().trim().min(1).max(80).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    environmentId: z.string().trim().min(1).optional(),
+    permissionMode: z.enum(["accept-edits", "auto", "full"]).optional(),
+    reasoningLevel: z.string().trim().min(1).optional(),
+    fileIds: z.array(z.string().trim().min(1)).max(20).optional(),
+    originTag: z.string().trim().min(1).max(120).optional(),
+    dryRun: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.purpose === "advise") {
+      if (val.difficulty) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Do not specify 'difficulty' when purpose is 'advise'",
+          path: ["difficulty"],
+        });
+      }
+    } else if (!val.difficulty) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "'difficulty' (simple|medium|complex) is required unless purpose is 'advise'",
+        path: ["difficulty"],
+      });
+    }
+  });
 
 const spawnSchema = z.object({
   projectId: z.string().trim().min(1),
@@ -156,6 +201,7 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     readStagedFile,
     onThreadOriginTag,
     onThreadOwned,
+    getDispatchConfig,
   } = deps;
 
   async function requireAllowedThread(threadId: string) {
@@ -279,6 +325,16 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
     async (context) => {
       const auth = await tokens.requireAuth(context, "threads:write");
       if (!auth.ok) return auth.response;
+      const dispatchCfg = getDispatchConfig
+        ? await getDispatchConfig()
+        : { command: "", configPath: "", dispatchOnly: false };
+      if (dispatchCfg.dispatchOnly) {
+        return errorResponse(
+          403,
+          "dispatch_only",
+          "Direct thread spawn with arbitrary provider/model is disabled; use POST /v1/threads/dispatch instead",
+        );
+      }
       const parsed = await parseJsonBody(context, (raw) => spawnSchema.parse(raw));
       if (!parsed.ok) return parsed.response;
       const data = parsed.data;
@@ -329,6 +385,196 @@ export function registerThreadRoutes(deps: ThreadRoutesDeps): void {
         onThreadOriginTag?.(thread.id, data.originTag);
       }
       return jsonResponse({ ok: true, thread }, 201);
+    },
+    { auth: "none" },
+  );
+
+  bb.http.route(
+    "POST",
+    "/v1/threads/dispatch",
+    async (context) => {
+      const auth = await tokens.requireAuth(context, "threads:write");
+      if (!auth.ok) return auth.response;
+      const dispatchCfg = getDispatchConfig
+        ? await getDispatchConfig()
+        : { command: "", configPath: "", dispatchOnly: false };
+      if (!dispatchCfg.command) {
+        return errorResponse(
+          400,
+          "dispatch_not_configured",
+          "Configure 'dispatchCommand' in remote-bridge plugin settings to enable /v1/threads/dispatch",
+        );
+      }
+      const parsed = await parseJsonBody(context, (raw) =>
+        dispatchSchema.parse(raw),
+      );
+      if (!parsed.ok) return parsed.response;
+      const data = parsed.data;
+      const allowed = await getAllowedProjectIds();
+      if (!isProjectAllowed(allowed, data.projectId)) {
+        return projectForbiddenResponse(data.projectId);
+      }
+
+      const useDryRun = Boolean(
+        data.dryRun || (data.fileIds && data.fileIds.length > 0),
+      );
+      const args: string[] = [
+        "--project",
+        data.projectId,
+        "--purpose",
+        data.purpose,
+        "--task",
+        data.task,
+        "--no-report-protocol",
+      ];
+      if (data.difficulty) {
+        args.push("--difficulty", data.difficulty);
+      }
+      if (data.advisor) {
+        args.push("--advisor", data.advisor);
+      }
+      if (data.title) {
+        args.push("--title", data.title);
+      }
+      if (data.environmentId) {
+        args.push("--environment", data.environmentId);
+      }
+      if (data.permissionMode) {
+        args.push("--permission-mode", data.permissionMode);
+      }
+      if (data.reasoningLevel) {
+        args.push("--reasoning", data.reasoningLevel);
+      }
+      if (dispatchCfg.configPath) {
+        args.push("--config", dispatchCfg.configPath);
+      }
+      if (useDryRun) {
+        args.push("--dry-run");
+      }
+
+      const childEnv: NodeJS.ProcessEnv = { ...process.env };
+      delete childEnv.BB_THREAD_ID;
+      delete childEnv.BB_PROJECT_ID;
+      delete childEnv.BB_ENVIRONMENT_ID;
+
+      let stdout: string;
+      try {
+        const res = await execFileAsync(dispatchCfg.command, args, {
+          env: childEnv,
+          timeout: 60_000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        stdout = res.stdout;
+      } catch (error) {
+        const err = error as { stderr?: string; stdout?: string; message?: string };
+        const detail = (err.stderr || err.stdout || err.message || "dispatch failed").trim();
+        return errorResponse(502, "dispatch_failed", detail.slice(0, 1200));
+      }
+
+      let dispatchResult: {
+        dry_run?: boolean;
+        thread_id?: string;
+        selection?: {
+          provider?: string;
+          model?: string;
+          reasoning?: string | null;
+          permission_mode?: "accept-edits" | "auto" | "full" | null;
+          title?: string | null;
+          environment?: string | null;
+          [key: string]: unknown;
+        };
+      };
+      try {
+        dispatchResult = JSON.parse(stdout) as typeof dispatchResult;
+      } catch {
+        return errorResponse(
+          502,
+          "dispatch_invalid_output",
+          `dispatchCommand returned non-JSON output: ${stdout.slice(0, 400)}`,
+        );
+      }
+
+      if (data.dryRun) {
+        return jsonResponse({
+          ok: true,
+          dryRun: true,
+          selection: dispatchResult.selection ?? null,
+        });
+      }
+
+      if (data.fileIds && data.fileIds.length > 0) {
+        const sel = dispatchResult.selection;
+        if (!sel?.provider || !sel?.model) {
+          return errorResponse(
+            502,
+            "dispatch_missing_selection",
+            "dispatchCommand dry-run did not return provider/model selection",
+          );
+        }
+        const built = await buildInputWithAttachments(
+          bb,
+          data.projectId,
+          data.task,
+          data.fileIds,
+          readStagedFile,
+        );
+        if (!built.ok) return built.response;
+        const envId = data.environmentId ?? sel.environment ?? undefined;
+        const thread = await bb.sdk.threads.spawn({
+          projectId: data.projectId,
+          environment: envId
+            ? { type: "reuse", environmentId: envId }
+            : { type: "project-default" },
+          input: built.blocks,
+          providerId: sel.provider,
+          model: sel.model,
+          ...(sel.title ? { title: sel.title } : {}),
+          ...(sel.reasoning ? { reasoningLevel: sel.reasoning } : {}),
+          ...(sel.permission_mode
+            ? { permissionMode: sel.permission_mode }
+            : {}),
+          ...(data.originTag
+            ? { pluginMetadata: { originTag: data.originTag } }
+            : {}),
+        });
+        onThreadOwned?.(thread.id, auth.principal.tokenId, data.originTag);
+        return jsonResponse(
+          {
+            ok: true,
+            dryRun: false,
+            threadId: thread.id,
+            thread,
+            selection: sel,
+          },
+          201,
+        );
+      }
+
+      const threadId = dispatchResult.thread_id;
+      if (!threadId) {
+        return errorResponse(
+          502,
+          "dispatch_missing_thread_id",
+          "dispatchCommand did not return thread_id",
+        );
+      }
+      onThreadOwned?.(threadId, auth.principal.tokenId, data.originTag);
+      let thread: unknown = null;
+      try {
+        thread = await bb.sdk.threads.get({ threadId });
+      } catch {
+        // Optional enrichment
+      }
+      return jsonResponse(
+        {
+          ok: true,
+          dryRun: false,
+          threadId,
+          ...(thread ? { thread } : {}),
+          selection: dispatchResult.selection ?? null,
+        },
+        201,
+      );
     },
     { auth: "none" },
   );

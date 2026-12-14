@@ -83,6 +83,33 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/threads/dispatch") {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          projectId: string;
+          difficulty?: string;
+          purpose?: string;
+          task: string;
+        };
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            dryRun: false,
+            threadId: "thr_cli_dispatch_1",
+            selection: {
+              project: body.projectId,
+              difficulty: body.difficulty,
+              purpose: body.purpose,
+            },
+          }),
+        );
+      });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/v1/files/upload") {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -209,6 +236,18 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
     const projects = await runCli(["projects"], env);
     assert.equal(projects.status, 0, projects.stderr);
     assert.equal(JSON.parse(projects.stdout).projects[0].id, "proj_1");
+
+    const dispatched = await runCli(
+      ["dispatch", "--project", "proj_1", "--difficulty", "simple", "--task", "Check status"],
+      env,
+    );
+    assert.equal(dispatched.status, 0, dispatched.stderr);
+    const dispatchJson = JSON.parse(dispatched.stdout) as {
+      threadId: string;
+      selection: { difficulty: string };
+    };
+    assert.equal(dispatchJson.threadId, "thr_cli_dispatch_1");
+    assert.equal(dispatchJson.selection.difficulty, "simple");
 
     // 2. Binary upload + download sha256 match
     const sampleBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x42]);

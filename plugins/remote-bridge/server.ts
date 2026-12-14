@@ -91,6 +91,27 @@ export default function plugin(bb: BbPluginApi) {
         "Comma-separated allowed webhook origins/hosts (e.g. https://hooks.example.com). Empty disables outbound webhooks.",
       default: "",
     },
+    dispatchCommand: {
+      type: "string",
+      label: "Dispatch Router Command",
+      description:
+        "Optional path to an external BB task dispatcher (e.g. bb-dispatch) for POST /v1/threads/dispatch.",
+      default: "",
+    },
+    dispatchConfig: {
+      type: "string",
+      label: "Dispatch Router Config Path",
+      description:
+        "Optional explicit YAML config path forwarded to dispatchCommand via --config.",
+      default: "",
+    },
+    dispatchOnly: {
+      type: "boolean",
+      label: "Require Dispatch Routing Only",
+      description:
+        "When enabled, blocks POST /v1/threads/spawn so remote clients cannot invoke arbitrary providers/models and must route via POST /v1/threads/dispatch.",
+      default: false,
+    },
   });
 
   const db = openBridgeDatabase(bb);
@@ -128,12 +149,22 @@ export default function plugin(bb: BbPluginApi) {
       (await settings.get()).fileTtlSeconds ?? 24 * 60 * 60,
   });
 
+  const getDispatchConfig = async () => {
+    const current = await settings.get();
+    return {
+      command: (current.dispatchCommand ?? "").trim(),
+      configPath: (current.dispatchConfig ?? "").trim(),
+      dispatchOnly: Boolean(current.dispatchOnly),
+    };
+  };
+
   bb.http.route(
     "GET",
     "/v1/health",
     async (context) => {
       const auth = await tokens.requireAuth(context, "threads:read");
       if (!auth.ok) return auth.response;
+      const dispatchCfg = await getDispatchConfig();
       return jsonResponse({
         ok: true,
         plugin: bb.pluginId,
@@ -141,6 +172,8 @@ export default function plugin(bb: BbPluginApi) {
         tokenId: auth.principal.tokenId,
         scopes: auth.principal.scopes,
         latestCursor: eventBus.getLatestCursor(),
+        dispatchEnabled: dispatchCfg.command.length > 0,
+        dispatchOnly: dispatchCfg.dispatchOnly,
       });
     },
     { auth: "none" },
@@ -230,6 +263,7 @@ export default function plugin(bb: BbPluginApi) {
     readStagedFile: fileStaging.readStagedFile,
     onThreadOriginTag: eventBus.setThreadOriginTag,
     onThreadOwned: eventBus.recordOwnedThread,
+    getDispatchConfig,
   });
 
   const eventRoutes = registerEventRoutes({

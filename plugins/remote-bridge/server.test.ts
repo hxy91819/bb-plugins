@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -580,13 +580,21 @@ test("transfers files safely with sha256, size cap, TTL, attachment headers, spa
         }),
       },
       files: {
-        read: async ({ path }) => ({
-          path,
-          content: htmlBytes.toString("base64"),
-          contentEncoding: "base64",
-          mimeType: "text/html",
-          sizeBytes: htmlBytes.length,
-        }),
+        read: async ({ path, rootPath }) => {
+          assert.ok(path.startsWith("/"), `Path must be absolute, got: ${path}`);
+          assert.equal(rootPath, "/var/bb/thread-storage/thr_files_1");
+          assert.equal(
+            path,
+            "/var/bb/thread-storage/thr_files_1/reports/summary.html",
+          );
+          return {
+            path,
+            content: htmlBytes.toString("base64"),
+            contentEncoding: "base64",
+            mimeType: "text/html",
+            sizeBytes: htmlBytes.length,
+          };
+        },
       },
     },
   });
@@ -1259,6 +1267,271 @@ test("filters thread events by token ownership (onlyOwned=1) and supports local 
       eventsB.map((e) => e.payload.title),
       ["Daily Report"],
     );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("enforces dispatchOnly mode and routes tasks through configured dispatchCommand with ownership tracking and attachments", async () => {
+  const dispatchedThread = makeThreadResponse({
+    id: "thr_dispatched_1",
+    projectId: "proj_dispatch",
+    title: "🟢 Fix bug",
+    status: "idle",
+  });
+  const attachedThread = makeThreadResponse({
+    id: "thr_dispatched_with_file",
+    projectId: "proj_dispatch",
+    title: "🟢 Review PDF",
+    status: "idle",
+  });
+
+  const fixture = await createFixture({
+    settings: {
+      allowedProjectIds: "proj_dispatch",
+      dispatchOnly: true,
+    },
+    sdk: {
+      projects: {
+        attachments: {
+          upload: async ({ filename, mimeType, clientFile }) => {
+            const bytes =
+              clientFile instanceof Uint8Array
+                ? clientFile
+                : new Uint8Array(await (clientFile as Blob).arrayBuffer());
+            return {
+              type: "localFile",
+              name: filename ?? "doc.pdf",
+              path: `/attachments/${filename ?? "doc.pdf"}`,
+              sizeBytes: bytes.byteLength,
+              mimeType,
+            };
+          },
+        },
+      },
+      threads: {
+        get: async ({ threadId }) =>
+          threadId === attachedThread.id ? attachedThread : dispatchedThread,
+        spawn: async () => attachedThread,
+      },
+    },
+  });
+
+  try {
+    const { harness, dataDir } = fixture;
+    const fakeDispatchPath = join(dataDir, "fake-bb-dispatch.mjs");
+    await writeFile(
+      fakeDispatchPath,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (process.env.BB_THREAD_ID) {
+  console.error("BB_THREAD_ID must not leak into dispatch");
+  process.exit(2);
+}
+const getFlag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 && i + 1 < args.length ? args[i + 1] : null;
+};
+const dryRun = args.includes("--dry-run");
+const difficulty = getFlag("--difficulty") ?? "simple";
+const purpose = getFlag("--purpose") ?? "work";
+const title = getFlag("--title") ?? "🟢 " + (getFlag("--task") ?? "task").slice(0, 30);
+const selection = {
+  project: getFlag("--project"),
+  environment: getFlag("--environment"),
+  provider: "pi",
+  model: "routed-model-for-" + difficulty,
+  reasoning: "high",
+  permission_mode: "full",
+  purpose,
+  difficulty,
+  title,
+};
+if (dryRun) {
+  console.log(JSON.stringify({ dry_run: true, selection }));
+} else {
+  console.log(JSON.stringify({ thread_id: "thr_dispatched_1", selection }));
+}
+`,
+      "utf8",
+    );
+    await chmod(fakeDispatchPath, 0o755);
+    await harness.behavior.setSettings({ dispatchCommand: fakeDispatchPath });
+
+    // Create a non-admin client token
+    const tokRes = await harness.behavior.fetchHttp("POST", "/v1/tokens", {
+      headers: {
+        ...bearer(BOOTSTRAP_ADMIN_TOKEN),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "remote-dispatcher",
+        scopes: ["threads:read", "threads:write", "files:write", "events:read"],
+      }),
+    });
+    const clientToken = ((await tokRes.json()) as { token: string }).token;
+
+    // Direct /v1/threads/spawn is blocked in dispatchOnly mode
+    const directSpawn = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/spawn",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_dispatch",
+          prompt: "Bypass dispatch",
+          providerId: "claude",
+          model: "expensive-model",
+        }),
+      },
+    );
+    assert.equal(directSpawn.status, 403);
+
+    // Passing explicit providerId/model to /v1/threads/dispatch is rejected (400)
+    const explicitModel = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/dispatch",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_dispatch",
+          difficulty: "simple",
+          task: "Try picking model",
+          model: "should-fail",
+        }),
+      },
+    );
+    assert.equal(explicitModel.status, 400);
+
+    // Disallowed project rejected (403)
+    const blockedProj = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/dispatch",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_other",
+          difficulty: "simple",
+          task: "Not allowed",
+        }),
+      },
+    );
+    assert.equal(blockedProj.status, 403);
+
+    // Dry-run returns routed selection without creating a thread
+    const dryRes = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/dispatch",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_dispatch",
+          difficulty: "simple",
+          task: "Preview route",
+          dryRun: true,
+        }),
+      },
+    );
+    assert.equal(dryRes.status, 200);
+    const dryBody = (await dryRes.json()) as {
+      ok: boolean;
+      dryRun: boolean;
+      selection: { model: string };
+    };
+    assert.equal(dryBody.dryRun, true);
+    assert.equal(dryBody.selection.model, "routed-model-for-simple");
+
+    // Real dispatch creates thread via bb-dispatch and registers ownership for onlyOwned=1
+    const dispRes = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/dispatch",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_dispatch",
+          difficulty: "simple",
+          task: "Fix bug",
+        }),
+      },
+    );
+    assert.equal(dispRes.status, 201);
+    const dispBody = (await dispRes.json()) as {
+      ok: boolean;
+      threadId: string;
+      selection: { model: string };
+    };
+    assert.equal(dispBody.threadId, "thr_dispatched_1");
+    assert.equal(dispBody.selection.model, "routed-model-for-simple");
+
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: dispatchedThread,
+      lastAssistantText: "Bug fixed",
+    });
+    const ownedPoll = await harness.behavior.fetchHttp(
+      "GET",
+      "/v1/events/poll?after=0&onlyOwned=1",
+      { headers: bearer(clientToken) },
+    );
+    const ownedEvents = (
+      (await ownedPoll.json()) as { events: Array<{ threadId: string | null }> }
+    ).events;
+    assert.deepEqual(
+      ownedEvents.map((e) => e.threadId),
+      ["thr_dispatched_1"],
+    );
+
+    // Dispatch with fileIds uses dry-run selection + threads.spawn with attachments
+    const upRes = await harness.behavior.fetchHttp("POST", "/v1/files/upload", {
+      headers: {
+        ...bearer(clientToken),
+        "content-type": "application/pdf",
+        "x-filename": "brief.pdf",
+      },
+      body: Buffer.from("%PDF-1.7 brief"),
+    });
+    const fileId = ((await upRes.json()) as { fileId: string }).fileId;
+    const dispWithFile = await harness.behavior.fetchHttp(
+      "POST",
+      "/v1/threads/dispatch",
+      {
+        headers: {
+          ...bearer(clientToken),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          projectId: "proj_dispatch",
+          difficulty: "medium",
+          task: "Review PDF",
+          fileIds: [fileId],
+        }),
+      },
+    );
+    assert.equal(dispWithFile.status, 201);
+    const spawnCall = harness.sdk.callsTo("threads.spawn")[0][0] as {
+      providerId: string;
+      model: string;
+      reasoningLevel: string;
+      input: unknown[];
+    };
+    assert.equal(spawnCall.providerId, "pi");
+    assert.equal(spawnCall.model, "routed-model-for-medium");
+    assert.equal(spawnCall.reasoningLevel, "high");
+    assert.equal(spawnCall.input.length, 2);
   } finally {
     await fixture.cleanup();
   }

@@ -403,10 +403,11 @@ export function createFileStaging(deps: FileRoutesDeps) {
         return projectForbiddenResponse(thread.projectId);
       }
       const location = await bb.sdk.threads.storageLocation({ threadId });
+      const absolutePath = posix.join(location.storageRootPath, safeRelPath);
       const readResult = await bb.sdk.files.read({
         hostId: location.hostId,
         rootPath: location.storageRootPath,
-        path: safeRelPath,
+        path: absolutePath,
       });
       const bytes =
         readResult.contentEncoding === "base64"
