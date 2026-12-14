@@ -19,6 +19,7 @@
   "dependencies": {},
   "devDependencies": {
     "@get-bb/plugin-sdk": "https://github.com/hxy91819/bb/releases/download/fork-v0.46.0-20261016.6/bb-plugin-sdk-fork-v0.46.0-20261016.6.tgz",
+    "@playwright/test": "1.58.2",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -38,6 +39,6 @@
   "scripts": {
     "build": "bb plugin build .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test draft.test.ts"
+    "test": "tsx --test draft.test.ts ipad-focus.test.mjs"
   }
 }

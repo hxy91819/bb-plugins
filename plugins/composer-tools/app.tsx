@@ -1,8 +1,13 @@
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import { QuoteControls } from "./quote-controls";
+import { mountIPadFocus } from "./ipad-focus";
 import "./app.css";
 
 export default definePluginApp((app) => {
+  app.contentScripts.register({
+    id: "ipad-composer-focus",
+    mount: mountIPadFocus,
+  });
   app.composer.customize({
     id: "draft-tools",
     scopes: ["thread", "new-thread"],
