@@ -36,6 +36,17 @@ for (const [name, engine] of Object.entries({ chromium, webkit })) {
           maxTouchPoints: { value: 5, configurable: true },
         });
         window.calls = [];
+        window.focusEvents = [];
+        document.addEventListener("focusin", (event) => {
+          window.focusEvents.push(event.target.id);
+        });
+        window.keyboardHeight = (height) => {
+          Object.defineProperty(visualViewport, "height", {
+            value: innerHeight - height,
+            configurable: true,
+          });
+          visualViewport.dispatchEvent(new Event("resize"));
+        };
         const focus = HTMLElement.prototype.focus;
         HTMLElement.prototype.focus = function (options) {
           window.calls.push([this.id, options?.preventScroll]);
@@ -54,10 +65,33 @@ for (const [name, engine] of Object.entries({ chromium, webkit })) {
       expect(await page.evaluate(() => window.calls)).toEqual([["editor", true]]);
       const caret = () => page.evaluate(() => getSelection().anchorOffset);
       const first = await caret();
+      await page.evaluate(() => window.keyboardHeight(284));
       await editor.tap({ position: { x: 140, y: 10 } });
       expect(await caret()).toBeGreaterThan(first);
       await page.keyboard.insertText("文");
       await expect(editor).toContainText("文");
+      expect(await page.evaluate(() => window.focusEvents)).toEqual(["editor"]);
+      for (const x of [20, 140]) {
+        await page.evaluate(() => {
+          window.keyboardHeight(250);
+          window.keyboardHeight(0);
+        });
+        await expect(page.locator("#editor")).toBeFocused();
+        await editor.tap({ position: { x, y: 10 } });
+        await page.evaluate(() => window.keyboardHeight(284));
+        await expect(editor).toContainText("文");
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      }
+      expect(await page.evaluate(() => window.focusEvents)).toEqual(["editor", "editor", "editor"]);
+      expect(await page.evaluate(() => window.calls)).toEqual([
+        ["editor", true],
+        ["editor", true],
+        ["editor", true],
+      ]);
+      await page.evaluate(() => {
+        window.keyboardHeight(0);
+        window.calls = [];
+      });
       await page.locator("button").tap();
       await page.locator("#other").tap();
       await editor.click();
@@ -76,7 +110,7 @@ for (const [name, engine] of Object.entries({ chromium, webkit })) {
         window.mount();
       });
       await editor.tap();
-      expect(await page.evaluate(() => window.calls)).toEqual([["editor", true]]);
+      expect(await page.evaluate(() => window.calls)).toEqual([]);
     } finally {
       await browser.close();
     }
