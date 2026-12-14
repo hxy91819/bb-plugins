@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { withAgyUsage } from "./usage-bridge.js";
 import { usageError } from "./agy-usage.js";
 
@@ -17,6 +20,78 @@ const params = (binary = "/fixture/agy") => ({
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("AGY maintenance alongside standard ACP", () => {
+  it("reads status only from the matching packaged launcher", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "acp health '"));
+    const command = path.join(root, "bin", "bb-cursor");
+    try {
+      await mkdir(path.dirname(command));
+      await mkdir(path.join(root, "enhanced"));
+      await writeFile(path.join(root, "enhanced/versions.json"), "{}");
+      await writeFile(
+        command,
+        `#!/bin/sh
+test "$1" = status || exit 1
+printf '{"status":"%s"}' "$FIXTURE_AUTH"
+`,
+        { mode: 0o755 },
+      );
+      vi.stubGlobal(
+        "process",
+        Object.create(process, {
+          execPath: { value: path.join(root, "bin/node") },
+        }),
+      );
+      const forwarded: string[] = [];
+      const output: unknown[] = [];
+      const bridge = withAgyUsage(
+        {
+          experimental_apiVersion: 1,
+          handleLine: (line) => {
+            forwarded.push(line);
+          },
+        },
+        undefined,
+        (line) => output.push(JSON.parse(line)),
+      );
+      const send = (providerId: string, executable: string, status: string) =>
+        bridge.handleLine(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "provider/health",
+            params: {
+              providerId,
+              providerOptions: {
+                acpLaunchSpec: {
+                  displayName: "Cursor SDK",
+                  command: executable,
+                  args: [],
+                  env: { FIXTURE_AUTH: status },
+                },
+              },
+            },
+          }),
+        );
+      await send("acp-cursor-sdk", command, "unauthenticated");
+      expect(output[0]).toMatchObject({
+        result: {
+          supported: true,
+          health: {
+            status: "unauthenticated",
+            loginCommand: expect.stringContaining("bb-cursor' login"),
+          },
+        },
+      });
+      await send("acp-cursor-sdk", command, "invalid");
+      expect(output[1]).toMatchObject({ error: { code: -32000 } });
+      await send("acp-agy", command, "ready");
+      await send("acp-cursor-sdk", "custom-adapter", "ready");
+      expect(forwarded).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it("uses BB launch configuration, shares identical reads, and delegates other requests unchanged", async () => {
     const forwarded: string[] = [],
       output: any[] = [],

@@ -17,6 +17,26 @@ on Settings → Providers. Restore it with `bb provider enable acp-opencode`.
 This leaves other ACP agents and the host CLI intact. Disabled agents skip
 background capability probing. `bb provider list --all` includes disabled agents.
 
+## Bundled AGY and Cursor SDK
+
+On a single Linux x64 machine with built-in `provider-acp` disabled, this plugin
+loads `bb-agy` and `bb-cursor` from the running BB distribution. Older packages
+continue to use the original profiles. Reload this plugin after changing the
+built-in plugin's enabled state, when ACP sessions are idle. Saved `customAgents`
+take precedence. The SDK provider `acp-cursor-sdk` uses `bin/bb-cursor login`
+and has its own enable switch, independent of `acp-cursor`.
+
+To try the bundled Full access launcher for an existing `acp-agy` profile, run
+`bb plugin config acp-extensions set preferBundledAgy true`. It keeps the provider
+ID, environment, working directory and skill roots. The saved command and
+arguments stay intact. Set the same option to `false` to restore them.
+The same switch is available in plugin settings. With the SDK, read
+`const { values } = await bb.sdk.plugins.getSettings({ pluginId: "acp-extensions" })`
+then call `await bb.sdk.plugins.updateSettings({ pluginId: "acp-extensions", values: { ...values, preferBundledAgy: true } })`.
+Check `bin/bb-agy status` for missing Steer or scheduling support. An older
+manual Hook is preserved. Back up that Hook before using `bin/bb-agy repair`
+and restore it if reverting to a launcher without BB_AGY_BUN.
+
 Cursor project skills come from `.cursor/skills`, which can link to
 `.agents/skills`. BB lists these linked skills as read-only under `cursor-project`.
 

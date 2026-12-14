@@ -24,7 +24,7 @@ preserve conversation state rather than files. See [Custom ACP configuration](#c
 
 Every agent it registers executes on the published ACP kit,
 `@get-bb/plugin-sdk/provider-bridge/acp`. The host delegates all ACP execution
-to that kit and adds only a read-only AGY usage maintenance handler.
+to that kit and adds AGY usage, bundled adapter status and native DSH Auto review.
 The plugin uses only the public SDK; no file here imports a BB workspace package.
 
 What lives here:
@@ -53,6 +53,26 @@ What lives here:
 
 The kit itself, including the ACP wire schema, the delta translation, the
 per-agent dialects and the bridge process, is `packages/provider-bridge-acp`.
+
+## Bundled AGY and Cursor SDK
+
+On a single Linux x64 machine with built-in `provider-acp` disabled, this plugin
+loads `bb-agy` and `bb-cursor` from the running BB distribution. Older packages
+continue to use the original profiles. Reload this plugin after changing the
+built-in plugin's enabled state, when ACP sessions are idle. Saved `customAgents`
+take precedence. The SDK provider `acp-cursor-sdk` uses `bin/bb-cursor login`
+and has its own enable switch, independent of `acp-cursor`.
+
+To try the bundled Full access launcher for an existing `acp-agy` profile, run
+`bb plugin config acp-extensions set preferBundledAgy true`. It keeps the provider
+ID, environment, working directory and skill roots. The saved command and
+arguments stay intact. Set the same option to `false` to restore them.
+The same switch is available in plugin settings. With the SDK, read
+`const { values } = await bb.sdk.plugins.getSettings({ pluginId: "acp-extensions" })`
+then call `await bb.sdk.plugins.updateSettings({ pluginId: "acp-extensions", values: { ...values, preferBundledAgy: true } })`.
+Check `bin/bb-agy status` for missing Steer or scheduling support. An older
+manual Hook is preserved. Back up that Hook before using `bin/bb-agy repair`
+and restore it if reverting to a launcher without BB_AGY_BUN.
 
 ## Custom ACP configuration
 

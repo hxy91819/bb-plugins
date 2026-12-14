@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { bundledHealth } from "./bundled.js";
 import {
   bridgeRequestEnvelopeSchema,
   createBridgeIo,
@@ -9,7 +11,6 @@ import {
 import { experimental_acpLaunchSpecSchema } from "@get-bb/plugin-sdk/provider-bridge/acp";
 import { readAgyUsage, usageError, type QueryOptions } from "./agy-usage.js";
 
-/** ACP execution always stays in the SDK; this adds AGY's read-only maintenance command. */
 export function withAgyUsage(
   delegate: ProviderBridgeEntry,
   read: (
@@ -39,7 +40,10 @@ export function withAgyUsage(
         return;
       }
       const request = bridgeRequestEnvelopeSchema.safeParse(raw);
-      if (!request.success || request.data.method !== "provider/usage") {
+      if (
+        !request.success ||
+        !["provider/health", "provider/usage"].includes(request.data.method)
+      ) {
         delegate.handleLine(line);
         return;
       }
@@ -48,14 +52,39 @@ export function withAgyUsage(
       );
       if (
         !params.success ||
-        params.data.providerOptions?.acpDialect !== "agy"
+        (request.data.method === "provider/usage" &&
+          params.data.providerOptions?.acpDialect !== "agy")
       ) {
         delegate.handleLine(line);
         return;
       }
       const launch = experimental_acpLaunchSpecSchema.safeParse(
-        params.data.providerOptions.acpLaunchSpec,
+        params.data.providerOptions?.acpLaunchSpec,
       );
+      if (request.data.method === "provider/health") {
+        const health =
+          launch.success &&
+          bundledHealth(
+            params.data.providerId,
+            launch.data.command,
+            {
+              ...z.record(z.string(), z.string()).safeParse(params.data.envVars)
+                .data,
+              ...launch.data.env,
+            },
+            controller.signal,
+          );
+        if (!health) return delegate.handleLine(line);
+        return health.then(
+          (result) => io.sendResult(request.data.id, result),
+          () =>
+            io.sendError(
+              request.data.id,
+              -32000,
+              "Could not read bundled adapter status.",
+            ),
+        );
+      }
       if (!launch.success) {
         io.sendError(
           request.data.id,

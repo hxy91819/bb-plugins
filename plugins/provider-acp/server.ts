@@ -1,3 +1,4 @@
+import { bundledAgents, withBundledAgents } from "./src/bundled.js";
 import { registerUsageSource } from "./src/usage-source.js";
 import type {
   BbPluginApi,
@@ -52,6 +53,13 @@ export default async function acpProvidersPlugin(
   registerUsageSource(bb);
   const host = bb.hosts.experimental_client({ contract: acpHostContract });
   const settings = bb.settings.define({
+    preferBundledAgy: {
+      type: "boolean",
+      label: "Use bundled AGY for an existing AGY profile",
+      description:
+        "Use the bundled Full access adapter when built-in ACP is disabled. Keep the saved custom command for switching back. An existing Hook may require bb-agy repair.",
+      default: false,
+    },
     customAgents: {
       type: "string",
       label: "Custom agents",
@@ -154,7 +162,11 @@ export default async function acpProvidersPlugin(
     }
   }
 
-  function resolveAndReconcile(settingValue: string): void {
+  type Settings = Awaited<ReturnType<typeof settings.get>>;
+  function resolveAndReconcile({
+    customAgents: settingValue,
+    preferBundledAgy,
+  }: Settings): void {
     const resolved = resolveConfiguredAcpAgents({
       settingValue,
       reservedProviderIds: RESERVED_ACP_PROVIDER_IDS,
@@ -163,10 +175,11 @@ export default async function acpProvidersPlugin(
     for (const warning of resolved.warnings) {
       bb.log.warn(warning);
     }
-    if (JSON.stringify(configuredAgents) !== JSON.stringify(resolved.agents)) {
+    const next = withBundledAgents(resolved.agents, bundled, preferBundledAgy);
+    if (JSON.stringify(configuredAgents) !== JSON.stringify(next)) {
       configurationRevision += 1;
     }
-    configuredAgents = resolved.agents;
+    configuredAgents = next;
     const keys = new Map(
       declaredAgents().map((agent) => [agent.id, probeKey(agent)]),
     );
@@ -184,7 +197,7 @@ export default async function acpProvidersPlugin(
   }
 
   let pending: Promise<void> = Promise.resolve();
-  function queueReconcile(settingValue: string): Promise<void> {
+  function queueReconcile(settingValue: Settings): Promise<void> {
     pending = pending
       .catch(() => undefined)
       .then(() => resolveAndReconcile(settingValue));
@@ -247,10 +260,11 @@ export default async function acpProvidersPlugin(
     register(acpProviderDeclaration(agent));
   }
 
+  const bundled = await bundledAgents(bb);
   const initial = await settings.get();
-  await queueReconcile(initial.customAgents);
+  await queueReconcile(initial);
   settings.onChange((next) => {
-    void queueReconcile(next.customAgents).catch((error: unknown) => {
+    void queueReconcile(next).catch((error: unknown) => {
       bb.log.error(
         `Could not re-register the configured ACP agents: ${String(error)}`,
       );

@@ -54,6 +54,7 @@ function registeredIds(
 
 async function loadPlugin(options: {
   customAgents?: string;
+  builtinEnabled?: boolean;
   probe?: (
     command: string,
     hostId: string,
@@ -79,6 +80,9 @@ async function loadPlugin(options: {
           },
         }),
   });
+  host.harness.sdk.stub("plugins.list", async () => ({
+    plugins: [{ id: "provider-acp", enabled: options.builtinEnabled ?? false }],
+  }));
   host.harness.sdk.stub("hosts.list", () =>
     Promise.resolve(options.hosts ?? []),
   );
@@ -86,6 +90,100 @@ async function loadPlugin(options: {
   await acpProvidersPlugin(host.bb);
   return host;
 }
+
+describe("bundled ACP adapters", () => {
+  it("uses the installed package when built-in ACP is disabled and restores a saved AGY command", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "bundled-acp-"));
+    const bin = path.join(root, "bin");
+    const saved = customAgents(
+      {
+        id: "agy",
+        displayName: "My AGY",
+        command: "bun",
+        args: ["manual.mjs"],
+        env: { AGY_BIN: "/custom/agy" },
+      },
+      { id: "amp", displayName: "Amp", command: "amp" },
+    );
+    try {
+      await mkdir(bin);
+      await mkdir(path.join(root, "enhanced"));
+      await writeFile(path.join(root, "enhanced", "versions.json"), "{}");
+      for (const name of ["bb-agy", "bb-cursor"])
+        await writeFile(path.join(bin, name), "");
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { execPath: { value: path.join(bin, "node") } }),
+      );
+      const builtin = await loadPlugin({ builtinEnabled: true });
+      expect(registeredIds(builtin)).not.toContain("acp-agy");
+      expect(registeredIds(builtin)).not.toContain("acp-cursor-sdk");
+      const host = await loadPlugin({ customAgents: saved });
+      const declaration = (id: string) =>
+        host.harness.registrations.providerRegistrations.find(
+          (agent) => agent.id === id,
+        );
+      const manual = declaration("acp-agy");
+      expect(manual?.experimental_bridgeOptions?.acpLaunchSpec).toMatchObject({
+        command: "bun",
+        args: ["manual.mjs"],
+      });
+      expect(declaration("acp-cursor-sdk")).toMatchObject({
+        capabilities: { fork: "checkpoint", permissionModes: ["accept-edits"] },
+        experimental_bridgeOptions: {
+          acpLaunchSpec: { command: path.join(bin, "bb-cursor") },
+        },
+      });
+      await host.harness.setSettings({
+        customAgents: saved,
+        preferBundledAgy: true,
+      });
+      await vi.waitFor(() =>
+        expect(declaration("acp-agy")).toMatchObject({
+          capabilities: { fork: "checkpoint", permissionModes: ["full"] },
+          maintenance: { usage: true },
+          experimental_bridgeOptions: {
+            acpLaunchSpec: {
+              command: path.join(bin, "bb-agy"),
+              args: [],
+              env: { AGY_BIN: "/custom/agy" },
+            },
+          },
+        }),
+      );
+      expect(registeredIds(host).filter((id) => id === "acp-agy")).toHaveLength(
+        1,
+      );
+      expect(registeredIds(host)).toEqual(
+        expect.arrayContaining(["acp-amp", "acp-dsh", "acp-cursor"]),
+      );
+      await host.harness.setSettings({
+        customAgents: saved,
+        preferBundledAgy: false,
+      });
+      await vi.waitFor(() => expect(declaration("acp-agy")).toEqual(manual));
+      await host.harness.setSettings({
+        customAgents: customAgents({
+          id: "cursor-sdk",
+          displayName: "My Cursor",
+          command: "custom-cursor",
+        }),
+      });
+      await vi.waitFor(() =>
+        expect(
+          declaration("acp-cursor-sdk")?.experimental_bridgeOptions
+            ?.acpLaunchSpec,
+        ).toMatchObject({ command: "custom-cursor" }),
+      );
+      expect(declaration("acp-agy")?.capabilities.permissionModes).toEqual([
+        "full",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("the ACP plugin's registrations", () => {
   it("updates a custom provider's tip fork declaration when settings change", async () => {
