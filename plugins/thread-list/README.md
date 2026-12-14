@@ -10,4 +10,10 @@ Side-chat state comes from the public SDK `threads.list` with `includeHidden`, `
 
 Automation threads and their descendants appear in a collapsed **Automations** section at the top of the sidebar list, separate from all main list groups. It uses the same section header and thread rows as the rest of the list, shows the standard unread and running indicator while collapsed, and is hidden when there are no automation threads. The sidebar's Active and Archived filters apply to this group too. Automations that continue a regular thread leave it in the main list. To mix the two lists again, turn off **Organize → Groups → Separate automation threads**.
 
+## Activity indicators
+
+On devices with a coarse primary pointer, or when the system requests reduced motion, running icons and the conversation's working labels stay visible without spinning, pulsing or shimmering. Hidden sidebar panels also stop animating on desktop. Status updates, unread markers and navigation keep their usual behavior.
+
+The `thread-activity-motion` content script installs one removable stylesheet. After a BB upgrade, check a running thread with the sidebar open and closed. Verify that `.animate-spin` in the plugin and `.animate-shine` in `[data-thread-window]` stay static on touch screens, and that normal animation returns on desktop with reduced motion off. If BB changes these markers, update the selectors in `app.tsx`. Once BB handles these cases itself, the registration can be removed.
+
 Layout preferences and their CLI commands are documented in [the plugin skill](skills/thread-list/SKILL.md).

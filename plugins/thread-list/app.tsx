@@ -29,6 +29,32 @@ function ThreadList({
 }
 
 export default definePluginApp((app) => {
+  app.contentScripts.register({
+    id: "thread-activity-motion",
+    mount() {
+      const style = document.createElement("style");
+      const list = '[data-bb-plugin="thread-list-extras"]';
+      const hidden =
+        ':where([inert], [aria-hidden="true"], [data-state="collapsed"])';
+      const icons = `${list} :is(.animate-spin, .motion-safe\\:animate-pulse)`;
+      const shine = `:is(${list}, [data-thread-window]) :is(.animate-shine, .animate-shine-icon)`;
+      const staticShine = `
+        -webkit-mask-image: none;
+        mask-image: none;
+        will-change: auto;
+      `;
+      style.textContent = `
+        ${hidden} ${icons} { animation: none; }
+        ${hidden} ${shine} { ${staticShine} }
+        @media (pointer: coarse), (prefers-reduced-motion: reduce) {
+          ${icons} { animation: none; }
+          ${shine} { ${staticShine} }
+        }
+      `;
+      document.head.appendChild(style);
+      return () => style.remove();
+    },
+  });
   app.slots.experimental_threadList({
     id: "thread-list",
     title: "Thread list",

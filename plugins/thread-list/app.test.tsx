@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
   within,
@@ -16,6 +17,7 @@ import {
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import {
   loadPluginApp,
+  mountPluginContentScripts,
   renderSlot,
   type RenderSlotOptions,
 } from "@get-bb/plugin-sdk/testing/app";
@@ -256,6 +258,53 @@ afterEach(() => {
 });
 
 describe("thread-list plugin", () => {
+  it("stops hidden activity icons and restores host styles on reopen and unload", async () => {
+    const { container: panel } = render(
+      <>
+        <div data-bb-plugin="thread-list-extras">
+          <svg className="animate-spin" />
+          <svg>
+            <g className="animate-spin" />
+          </svg>
+        </div>
+        <svg className="animate-spin" />
+        <div data-thread-window="test">
+          <span className="animate-shine">Working</span>
+        </div>
+        <span className="animate-shine">Unrelated</span>
+      </>,
+    );
+    const animations = () =>
+      Array.from(
+        panel.querySelectorAll(".animate-spin"),
+        (icon) => getComputedStyle(icon).animation,
+      );
+    const masks = () =>
+      Array.from(
+        panel.querySelectorAll(".animate-shine"),
+        (label) => getComputedStyle(label).maskImage,
+      );
+    const original = animations();
+    const originalMasks = masks();
+    const scripts = await mountPluginContentScripts(app, {
+      pluginId: "thread-list-extras",
+    });
+    try {
+      panel.setAttribute("inert", "");
+      expect(animations()).toEqual(["none", "none", original[2]]);
+      expect(masks()).toEqual(["none", originalMasks[1]]);
+      panel.removeAttribute("inert");
+      expect(animations()).toEqual(original);
+      expect(masks()).toEqual(originalMasks);
+      panel.dataset.state = "collapsed";
+      expect(animations()).toEqual(["none", "none", original[2]]);
+    } finally {
+      await scripts.lifecycle.dispose();
+    }
+    expect(animations()).toEqual(original);
+    expect(masks()).toEqual(originalMasks);
+  });
+
   it.each([
     { organizationMode: "project" },
     { organizationMode: "machine" },
