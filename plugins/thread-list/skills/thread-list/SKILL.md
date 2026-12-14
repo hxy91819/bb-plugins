@@ -66,8 +66,12 @@ its place until another thread is opened.
 
 Organize → Groups → Separate automation threads puts automation-created threads
 and their descendants in a collapsed Automations section at the top of
-the sidebar. `separateAutomationThreads` defaults to `true`. Use
-`bb thread-list-extras prefs set separateAutomationThreads false` to restore the combined list.
+the sidebar. Each row in Automations displays a compact local date (`MM-DD`
+within the current year, `YYYY-MM-DD` in other years, with full date and time
+on hover) beside the project badge, using `createdAt` when sorted by Created at
+and `latestAttentionAt` otherwise. `separateAutomationThreads` defaults to
+`true`. Use `bb thread-list-extras prefs set separateAutomationThreads false`
+to restore the combined list.
 
 New threads inherit the sidebar group where creation was invoked. Pinned
 creates pinned threads; custom sections supply their section; project, machine,

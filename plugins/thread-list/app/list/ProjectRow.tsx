@@ -288,6 +288,8 @@ interface ThreadTreeNodeRowProps {
   depthOffset: number;
   isEnvGrouped: boolean;
   showProjectName: boolean;
+  showDate?: boolean;
+  dateNow?: Date;
   selectedThreadId?: string;
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
@@ -308,6 +310,8 @@ interface ThreadTreeItemRowProps {
   item: ProjectThreadItem;
   depthOffset: number;
   showProjectName: boolean;
+  showDate?: boolean;
+  dateNow?: Date;
   selectedThreadId?: string;
   collapsedThreadIds: Set<string>;
   collapsedEnvironmentIds: Set<string>;
@@ -1132,6 +1136,8 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
   item,
   depthOffset,
   showProjectName,
+  showDate,
+  dateNow,
   selectedThreadId,
   collapsedThreadIds,
   collapsedEnvironmentIds,
@@ -1180,6 +1186,8 @@ const ThreadTreeItemRow = memo(function ThreadTreeItemRow({
         depthOffset={depthOffset}
         isEnvGrouped={isEnvGrouped}
         showProjectName={showProjectName}
+        showDate={showDate}
+        dateNow={dateNow}
         selectedThreadId={selectedThreadId}
         collapsedThreadIds={collapsedThreadIds}
         collapsedEnvironmentIds={collapsedEnvironmentIds}
@@ -1480,6 +1488,8 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
   depthOffset,
   isEnvGrouped,
   showProjectName,
+  showDate,
+  dateNow,
   selectedThreadId,
   collapsedThreadIds,
   collapsedEnvironmentIds,
@@ -1589,6 +1599,8 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
       crossProjectId={crossProjectId}
       parentProjectId={parentProjectId}
       showProjectName={showProjectName}
+      showDate={showDate}
+      dateNow={dateNow}
       isActive={selectedThreadId === node.thread.id}
       onProjectSelect={onProjectSelect}
       options={options}
@@ -1638,6 +1650,8 @@ export const ThreadTreeNodeRow = memo(function ThreadTreeNodeRow({
                       item={item}
                       depthOffset={depthOffset}
                       showProjectName={showProjectName}
+                      showDate={showDate}
+                      dateNow={dateNow}
                       selectedThreadId={selectedThreadId}
                       collapsedThreadIds={collapsedThreadIds}
                       collapsedEnvironmentIds={collapsedEnvironmentIds}

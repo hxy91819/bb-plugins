@@ -34,6 +34,25 @@ export function AutomationThreadsSection({
   useEffect(() => {
     if (containsSelected) setCollapsed(false);
   }, [containsSelected, selectedThreadId]);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (collapsed) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(timer);
+      const current = new Date();
+      setNow(current);
+      const midnight = new Date(current);
+      midnight.setHours(24, 0, 0, 0);
+      timer = setTimeout(refresh, midnight.getTime() - current.getTime());
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [collapsed]);
   const items = useMemo(
     () =>
       buildSectionThreadList(
@@ -66,6 +85,8 @@ export function AutomationThreadsSection({
             depthOffset={0}
             isEnvGrouped={false}
             showProjectName
+            showDate
+            dateNow={now}
             selectedThreadId={selectedThreadId}
             collapsedThreadIds={collapsedThreadIds}
             collapsedEnvironmentIds={collapsedEnvironmentIds}

@@ -63,9 +63,14 @@ import type { SidebarThread } from "../model/sidebar-thread.js";
 import { useThreadsHaveDraft } from "../list/sidebarDraftPresence.js";
 import { useSidebarProjectName } from "../model/use-sidebar-data.js";
 import {
+  sidebarChronologicalSortAtom,
   sidebarShowProviderIconsAtom,
   threadRowActionsAtom,
 } from "../preferences/atoms.js";
+import {
+  formatThreadCompactDate,
+  getThreadDateTimestamp,
+} from "./thread-date.js";
 import { AppCommandShortcutPill } from "../ui/AppCommandShortcutPill.js";
 import { SidebarStickyTier } from "../ui/sidebar.js";
 import {
@@ -159,6 +164,8 @@ interface ThreadRowProps {
   crossProjectId: string | null;
   parentProjectId: string | null;
   showProjectName: boolean;
+  showDate?: boolean;
+  dateNow?: Date;
   isActive: boolean;
   onProjectSelect?: () => void;
   options: ThreadRowOptions;
@@ -390,6 +397,8 @@ function ThreadRowComponent({
   crossProjectId,
   parentProjectId,
   showProjectName,
+  showDate = false,
+  dateNow,
   isActive,
   onProjectSelect,
   options,
@@ -398,6 +407,7 @@ function ThreadRowComponent({
   const [isContextActionsOpen, setIsContextActionsOpen] = useState(false);
   const sdk = useSdk();
   const openThreadInSplit = useOpenThreadInSplit();
+  const chronologicalSort = useAtomValue(sidebarChronologicalSortAtom);
   const showProviderIcons = useAtomValue(sidebarShowProviderIconsAtom);
   const { providers } = experimental_useProviders();
   const provider = showProviderIcons
@@ -422,6 +432,19 @@ function ThreadRowComponent({
   const projectName = useSidebarProjectName(
     shouldShowProjectName ? thread.projectId : null,
   );
+  const threadDate = useMemo(() => {
+    if (!showDate) return null;
+    const timestamp = getThreadDateTimestamp(thread, chronologicalSort);
+    return timestamp === null
+      ? null
+      : formatThreadCompactDate(timestamp, dateNow ?? new Date());
+  }, [
+    chronologicalSort,
+    dateNow,
+    showDate,
+    thread.createdAt,
+    thread.latestAttentionAt,
+  ]);
   const groupingKey = useContext(ThreadListRowContext);
   const rowProjectId = groupingKey ? thread.projectId : crossProjectId;
   const crossProjectName = useSidebarProjectName(rowProjectId);
@@ -832,7 +855,9 @@ function ThreadRowComponent({
             <span
               className={cn(
                 "bb-thread-title",
-                (crossProjectLabel !== null || projectName) &&
+                (crossProjectLabel !== null ||
+                  projectName ||
+                  threadDate !== null) &&
                   "min-w-0 truncate",
               )}
               title={labelTitle}
@@ -875,6 +900,29 @@ function ThreadRowComponent({
           >
             {projectName}
           </span>
+        ) : null}
+        {!isEditing && threadDate !== null ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <time
+                dateTime={threadDate.iso}
+                data-sidebar-thread-date=""
+                title={threadDate.full}
+                className={cn(
+                  "pointer-events-auto relative z-[31] shrink-0 text-2xs leading-none tabular-nums text-subtle-foreground",
+                  projectName && "ml-1.5",
+                )}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  rowLinkRef.current?.click();
+                }}
+              >
+                {threadDate.compact}
+              </time>
+            </TooltipTrigger>
+            <TooltipContent side="top">{threadDate.full}</TooltipContent>
+          </Tooltip>
         ) : null}
         {parentOptions && hasChildren ? (
           <SidebarChildToggleChevron
