@@ -11,7 +11,10 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { SidebarThread } from "../model/sidebar-thread.js";
-import type { SidebarProject } from "../model/use-sidebar-data.js";
+import {
+  SidebarProjectNamesContext,
+  type SidebarProject,
+} from "../model/use-sidebar-data.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarRenameProvider } from "../rows/SidebarInlineRename.js";
@@ -141,7 +144,23 @@ function renderTree(
 ): RenderedSlot {
   return renderSlot(
     { component: Harness },
-    { children, store: store ?? createStore() },
+    {
+      children: (
+        <SidebarProjectNamesContext.Provider
+          value={
+            new Map(
+              (projects ?? [makeSidebarProject()]).map((project) => [
+                project.id,
+                project.name,
+              ]),
+            )
+          }
+        >
+          {children}
+        </SidebarProjectNamesContext.Provider>
+      ),
+      store: store ?? createStore(),
+    },
     {
       sidebarThreads: {
         threads,

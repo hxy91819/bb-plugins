@@ -50,6 +50,46 @@ afterEach(() => {
 });
 
 describe("side-chat unread", () => {
+  it("keeps polling without notifying rows until a displayed side chat changes", async () => {
+    let chat = listedChat({
+      id: "side",
+      sourceThreadId: "owner",
+      visibility: "hidden",
+      title: "First",
+      latestAttentionAt: 200,
+    });
+    const list = vi.fn(async () => [{ ...chat }]);
+    const slot = renderSlot(
+      { component: SideChatsSync },
+      {},
+      { sdk: { threads: { list } } },
+    );
+    const store = getDefaultStore();
+    await waitFor(() => expect(store.get(sideChatsAtom)).toHaveLength(1));
+    const changed = vi.fn();
+    const unsubscribe = store.sub(sideChatsAtom, changed);
+    try {
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(changed).not.toHaveBeenCalled();
+      chat = { ...chat, title: "Updated" };
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(store.get(sideChatsAtom)[0]?.title).toBe("Updated");
+      chat = { ...chat, latestAttentionAt: 300 };
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(changed).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      slot.lifecycle.unmount();
+    }
+  });
   it.each([false, true])(
     "does not restore unread from an older sidebar request after a newer panel refresh (newer request fails: %s)",
     async (failed) => {

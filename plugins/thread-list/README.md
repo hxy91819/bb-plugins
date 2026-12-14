@@ -6,9 +6,15 @@ Unread side chats also contribute to their source thread's status, including a s
 
 Open **Side chats** from the thread's panel launcher to browse its existing side chats. An unread mark identifies each unread chat; choose it to view it with BB's `ThreadChat`. Opening this list alone does not read any chat. The original **Start side chat** action remains available for creating a chat.
 
-Side-chat state comes from the public SDK `threads.list` with `includeHidden`, `originKind: "fork"`, `originPluginId: "side-chat"`, and `archived: false`. All pages are loaded. The plugin refreshes every three seconds while the document is visible and on focus, retains its previous snapshot on failure, accepts results only from the most recently started refresh across sidebar and panel, and cancels requests when its UI unmounts. `ThreadChat` owns read tracking; the list plugin never writes read markers. For inspection outside the UI, use `bb thread list --include-hidden --json`, or `sdk.threads.list` with the filters above, and compare `lastReadAt ?? 0` with `latestAttentionAt`.
+Side-chat state comes from the public SDK `threads.list` with `includeHidden`, `originKind: "fork"`, `originPluginId: "side-chat"`, and `archived: false`. All pages are loaded. The plugin reuses unchanged side-chat results to avoid refreshing rows. It polls every three seconds while the document is visible and on focus, retains its previous snapshot on failure, accepts results only from the most recently started refresh across sidebar and panel, and cancels requests when its UI unmounts. `ThreadChat` owns read tracking; the list plugin never writes read markers. For inspection outside the UI, use `bb thread list --include-hidden --json`, or `sdk.threads.list` with the filters above, and compare `lastReadAt ?? 0` with `latestAttentionAt`.
 
 Automation threads and their descendants appear in a collapsed **Automations** section at the top of the sidebar list, separate from all main list groups. It uses the same section header and thread rows as the rest of the list, shows a compact date (`MM-DD` in the current year, `YYYY-MM-DD` for other years, with the full date and time on hover) beside the project badge following the active sort field, shows the standard unread and running indicator while collapsed, and is hidden when there are no automation threads. The sidebar's Active and Archived filters apply to this group too. Automations that continue a regular thread leave it in the main list. To mix the two lists again, turn off **Organize → Groups → Separate automation threads**.
+
+## Loading older threads
+
+On BB 0.52 or later, use **Show more** at the bottom of the Custom list to request another page. A failed request keeps the existing rows and offers **Retry loading**. Automations and their status indicators cover loaded pages. BB controls page size and merges results. Older versions keep the full list.
+
+Pagination follows BB's active-only Custom view with updated or default ordering, no ascending sort, no environment grouping and no unread grouping. Other views retain their existing loading behavior. Archived threads have their own paging control.
 
 ## Activity indicators
 

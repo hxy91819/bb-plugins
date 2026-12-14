@@ -19,6 +19,27 @@ type SideChat = Pick<
 
 export const sideChatsAtom = atom<readonly SideChat[]>([]);
 
+function sameSideChats(
+  previous: readonly SideChat[],
+  next: readonly SideChat[],
+) {
+  return (
+    previous.length === next.length &&
+    previous.every((chat, index) => {
+      const other = next[index];
+      return (
+        other !== undefined &&
+        chat.id === other.id &&
+        chat.sourceThreadId === other.sourceThreadId &&
+        chat.title === other.title &&
+        chat.titleFallback === other.titleFallback &&
+        chat.lastReadAt === other.lastReadAt &&
+        chat.latestAttentionAt === other.latestAttentionAt
+      );
+    })
+  );
+}
+
 let latestRefresh = 0;
 
 export function isSideChatUnread(
@@ -61,7 +82,9 @@ export function useSideChatsSync(): void {
           if (page.length < 100) break;
         }
         if (!controller.signal.aborted && revision === latestRefresh)
-          setChats(chats);
+          setChats((previous) =>
+            sameSideChats(previous, chats) ? previous : chats,
+          );
       } catch (error) {
         if (!controller.signal.aborted)
           console.warn("Loading side chats failed", error);

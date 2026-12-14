@@ -23,8 +23,16 @@ function subscribeDraftThreadIds(listener: () => void): () => void {
   };
 }
 
-export function SidebarDraftPresenceSync(): null {
-  const draftThreadIds = useSidebarThreadDraftIds();
+type DraftThreads = readonly { id: string; projectId: string }[];
+const useLoadedDraftIds: (threads?: DraftThreads) => ReadonlySet<string> =
+  useSidebarThreadDraftIds;
+
+export function SidebarDraftPresenceSync({
+  threads,
+}: {
+  threads?: DraftThreads;
+}): null {
+  const draftThreadIds = useLoadedDraftIds(threads);
   useLayoutEffect(() => {
     publishDraftThreadIds(draftThreadIds);
   }, [draftThreadIds]);

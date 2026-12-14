@@ -40,6 +40,7 @@ import {
 } from "../model/fixtures.js";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { sideChatsAtom } from "../model/side-chats.js";
+import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
 import { sidebarShowProviderIconsAtom } from "../preferences/atoms.js";
 import type { ThreadRowOptions } from "./ThreadRow.js";
 import {
@@ -86,6 +87,7 @@ function activity(
 
 interface HarnessProps {
   thread: PluginSidebarThread;
+  projects?: PluginSidebarProject[];
   isCompactViewport?: boolean;
   crossProjectId?: string | null;
   parentProjectId?: string | null;
@@ -99,6 +101,7 @@ interface HarnessProps {
 
 function ThreadRowHarness({
   thread,
+  projects = [],
   isCompactViewport,
   crossProjectId = null,
   parentProjectId = null,
@@ -142,7 +145,15 @@ function ThreadRowHarness({
                 onKeyDown={onRowEvent}
                 onClick={onRowEvent}
               >
-                {row}
+                <SidebarProjectNamesContext.Provider
+                  value={
+                    new Map(
+                      projects.map((project) => [project.id, project.name]),
+                    )
+                  }
+                >
+                  {row}
+                </SidebarProjectNamesContext.Provider>
               </div>
             </ThreadRowActionsCustomizingContext.Provider>
           </CustomizeRowActionsContext.Provider>
@@ -166,7 +177,6 @@ interface RenderThreadRowArgs extends Omit<HarnessProps, "thread"> {
   shortcutKey?: string;
   pluginStatus?: PluginSidebarThreadRowStatus;
   splitLayout?: PluginSidebarSplitLayout;
-  projects?: PluginSidebarProject[];
   providers?: PluginProvidersState["providers"];
   sdk?: PluginSdkTestFakes;
   threadActions?: TestThreadActionsResolver;
@@ -189,7 +199,7 @@ function renderThreadRow({
 } {
   const slot = renderSlot(
     { component: ThreadRowHarness },
-    { thread, ...harness },
+    { thread, projects, ...harness },
     {
       sidebarThreads: { threads: [thread], projects },
       providers: { providers },
@@ -214,7 +224,11 @@ function renderThreadRow({
   return Object.assign(slot, {
     rerenderThreadRow(nextThread: PluginSidebarThread) {
       slot.lifecycle.rerender(
-        <ThreadRowHarness thread={nextThread} {...harness} />,
+        <ThreadRowHarness
+          thread={nextThread}
+          projects={projects}
+          {...harness}
+        />,
       );
     },
   });

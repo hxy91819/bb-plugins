@@ -10,6 +10,8 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import * as pluginSdk from "@get-bb/plugin-sdk/app";
 import {
   definePluginApp,
   type PluginThreadListProps,
@@ -30,6 +32,10 @@ import {
   defaultPreferences,
   type PreferenceValues,
 } from "./shared/preferences.js";
+
+vi.mock(import("@get-bb/plugin-sdk/app"), async (importOriginal) => ({
+  ...(await importOriginal()),
+}));
 
 const app = await loadPluginApp(() => import("./app"));
 const registration = app.threadLists[0];
@@ -284,6 +290,103 @@ function renderActivity(icon = "animate-spin", shine = "animate-shine") {
 const still = { animation: "none", mask: "none" };
 
 describe("thread-list plugin", () => {
+  it("loads more on demand and keeps the first page visible while retrying", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const useThreads = pluginSdk.experimental_useSidebarThreads;
+    let failPage!: () => void;
+    const firstFetch = new Promise<void>((resolve) => {
+      failPage = resolve;
+    });
+    const request = vi.fn(() => firstFetch);
+    const hook = vi
+      .spyOn(pluginSdk, "experimental_useSidebarThreads")
+      .mockImplementation(function usePagedThreads(options) {
+        const state = useThreads(options);
+        const [phase, setPhase] = useState("ready");
+        if (
+          !options ||
+          !("experimental_paginateActive" in options) ||
+          !options.experimental_paginateActive
+        )
+          return state;
+        return {
+          ...state,
+          threads:
+            phase === "done"
+              ? [...state.threads, ...AUTOMATION_FIXTURES]
+              : state.threads,
+          experimental_page: {
+            hasNextPage: phase !== "done",
+            isFetchingNextPage: phase === "loading",
+            isFetchNextPageError: phase === "failed",
+            async fetchNextPage() {
+              setPhase("loading");
+              await request();
+              setPhase(phase === "failed" ? "done" : "failed");
+            },
+          },
+        };
+      });
+    try {
+      renderList({
+        organizationMode: "chronological",
+        separateAutomationThreads: true,
+      });
+      const more = await screen.findByRole("button", {
+        name: "Load more threads",
+      });
+      expect(more.textContent).toBe("Show more");
+      expect(request).not.toHaveBeenCalled();
+      expect(threadIds()).toContain("thr_parent");
+      fireEvent.click(more);
+      expect(more.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(more);
+      expect(request).toHaveBeenCalledTimes(1);
+      await act(async () => failPage());
+      expect(more.textContent).toBe("Retry loading");
+      expect(threadIds()).toContain("thr_parent");
+      fireEvent.click(more);
+      await findAutomationSection();
+      expect(threadIds()).toContain("thr_parent");
+      expect(mainThreadIds()).toContain(CONTINUED_THREAD.id);
+      expect(
+        screen.queryByRole("button", { name: "Load more threads" }),
+      ).toBeNull();
+      expect(hook.mock.calls.every(([options]) => options !== undefined)).toBe(
+        true,
+      );
+    } finally {
+      hook.mockRestore();
+    }
+  });
+
+  it.each([
+    { organizationMode: "project" },
+    { organizationMode: "machine" },
+    { groupByReadStatus: true },
+    { sortDirection: "ascending" },
+    { chronologicalSort: "created" },
+    { threadLifecycles: ["active", "archived"] },
+  ] satisfies Partial<PreferenceValues>[])(
+    "requests full data for %o",
+    async (preferences) => {
+      setPreferencesMirrorStorageForTest(null);
+      const hook = vi.spyOn(pluginSdk, "experimental_useSidebarThreads");
+      try {
+        renderList(preferences);
+        await waitFor(() => expect(threadIds()).toContain("thr_parent"));
+        expect(hook).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            experimental_paginateActive: false,
+            experimental_enabled: true,
+          }),
+        );
+      } finally {
+        hook.mockRestore();
+      }
+    },
+  );
+
   it("applies the local motion switch immediately and remembers it after reload", async () => {
     const pluginId = "motion-test";
     const section = app.settingsSections.find((item) => item.id === "motion");

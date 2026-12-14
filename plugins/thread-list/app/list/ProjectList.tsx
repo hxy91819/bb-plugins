@@ -130,6 +130,7 @@ import { useSidebarThreadReveal } from "./useSidebarThreadReveal.js";
 import { useReadStatusGrouping } from "./useReadStatusGrouping.js";
 import { haveSameOrder } from "../model/stored-order.js";
 import {
+  SidebarProjectNamesContext,
   useSidebarData,
   useSidebarMachineHosts,
   type SidebarHost,
@@ -1462,7 +1463,10 @@ function ProjectListComponent({
     projects,
     personalProject,
     hostsById,
+    projectNamesById,
     archived,
+    page,
+    loadedThreads,
     automationThreads,
     checkingAncestry,
   } = useSidebarData();
@@ -1909,7 +1913,7 @@ function ProjectListComponent({
     );
   }
 
-  return (
+  const list = (
     <ThreadListRowContext.Provider
       value={contributedProjection ? providerKey : null}
     >
@@ -1920,7 +1924,7 @@ function ProjectListComponent({
         }}
       >
         <ProjectListShell>
-          <SidebarDraftPresenceSync />
+          <SidebarDraftPresenceSync threads={loadedThreads} />
           {providerKey && !contributedProjection ? (
             <div role="status">
               Grouping unavailable; showing Custom. Your selection is saved.
@@ -2071,6 +2075,21 @@ function ProjectListComponent({
               />
             )}
           />
+          {page?.hasNextPage && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={page.isFetchingNextPage}
+              onClick={() => void page.fetchNextPage()}
+              aria-label="Load more threads"
+            >
+              {page.isFetchingNextPage
+                ? "Loading…"
+                : page.isFetchNextPageError
+                  ? "Retry loading"
+                  : "Show more"}
+            </Button>
+          )}
           {archived !== null && (
             <>
               {status === "ready" && archived.status !== "ready" && (
@@ -2102,6 +2121,11 @@ function ProjectListComponent({
         {sectionDeleteDialogContent}
       </SidebarHeaderActionsProvider>
     </ThreadListRowContext.Provider>
+  );
+  return (
+    <SidebarProjectNamesContext.Provider value={projectNamesById}>
+      {list}
+    </SidebarProjectNamesContext.Provider>
   );
 }
 

@@ -1,9 +1,15 @@
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { useAtomValue } from "jotai";
 import {
+  sidebarChronologicalSortAtom,
+  sidebarGroupByReadStatusAtom,
+  sidebarGroupThreadsByEnvironmentAtom,
+  sidebarOrganizationModeAtom,
   sidebarSeparateAutomationThreadsAtom,
+  sidebarSortDirectionAtom,
   sidebarThreadLifecyclesAtom,
 } from "../preferences/atoms.js";
+import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import { useAutomationThreadPartition } from "./automation-threads.js";
 import {
   experimental_useSidebarThreads,
@@ -34,6 +40,7 @@ export interface SidebarData {
   projects: SidebarProject[];
   personalProject: SidebarProject | null;
   hostsById: ReadonlyMap<string, SidebarHost>;
+  projectNamesById: ReadonlyMap<string, string>;
 }
 
 function sameElements<T>(left: readonly T[], right: readonly T[]): boolean {
@@ -122,9 +129,18 @@ export function buildSidebarData(
     previous !== null && sameElements(previous.projects, groupedProjects)
       ? previous.projects
       : groupedProjects;
+  const projectNamesById =
+    previous !== null &&
+    previous.projectNamesById.size === projects.length &&
+    projects.every(
+      (project) => previous.projectNamesById.get(project.id) === project.name,
+    )
+      ? previous.projectNamesById
+      : new Map(projects.map((project) => [project.id, project.name]));
   return {
     status,
     sections,
+    projectNamesById,
     projects: sharedProjects,
     personalProject:
       sharedProjects.find((project) => project.isPersonal) ?? null,
@@ -182,20 +198,43 @@ export function resetSidebarDataCacheForTest(): void {
   sidebarDataCache = null;
 }
 
+export const SidebarProjectNamesContext = createContext<
+  ReadonlyMap<string, string>
+>(new Map());
+
 export function useSidebarProjectName(
   projectId: string | null,
 ): string | undefined {
-  const { projects } = experimental_useSidebarThreads();
-  return projectId === null
-    ? undefined
-    : projects.find((project) => project.id === projectId)?.name;
+  const names = useContext(SidebarProjectNamesContext);
+  return projectId === null ? undefined : names.get(projectId);
 }
+
+type ActivePage = Omit<
+  NonNullable<PluginSidebarThreadsState["experimental_archived"]>,
+  "status"
+>;
 
 export function useSidebarData() {
   const lifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
-  const state = experimental_useSidebarThreads({
+  const mode = useAtomValue(sidebarOrganizationModeAtom);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const direction = useAtomValue(sidebarSortDirectionAtom);
+  const groupEnvironments = useAtomValue(sidebarGroupThreadsByEnvironmentAtom);
+  const groupUnread = useAtomValue(sidebarGroupByReadStatusAtom);
+  const options = {
+    experimental_enabled: usePreferencesReady(),
     experimental_lifecycles: lifecycles,
-  });
+    experimental_paginateActive:
+      mode === "chronological" &&
+      (sort === "updated" || sort === "none") &&
+      direction !== "ascending" &&
+      !groupEnvironments &&
+      !groupUnread &&
+      lifecycles.length === 1 &&
+      lifecycles[0] === "active",
+  };
+  const state: PluginSidebarThreadsState & { experimental_page?: ActivePage } =
+    experimental_useSidebarThreads(options);
   const separate = useAtomValue(sidebarSeparateAutomationThreadsAtom);
   const { regular, automation, checkingAncestry } =
     useAutomationThreadPartition(state.threads, separate);
@@ -203,6 +242,8 @@ export function useSidebarData() {
     () => ({
       ...getSidebarData({ ...state, threads: regular }),
       archived: state.experimental_archived,
+      page: state.experimental_page,
+      loadedThreads: state.threads,
       automationThreads: separate ? automation : null,
       checkingAncestry,
     }),
