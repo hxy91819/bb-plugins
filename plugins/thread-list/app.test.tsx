@@ -257,35 +257,114 @@ afterEach(() => {
   setPreferencesMirrorStorageForTest(undefined);
 });
 
+function renderActivity(icon = "animate-spin", shine = "animate-shine") {
+  const { container: panel, getByText } = render(
+    <>
+      <style>{`.${icon} { animation: spin 1s linear infinite; }
+        .${shine} { mask-image: linear-gradient(red, blue); }`}</style>
+      <div data-bb-plugin="thread-list-extras">
+        <span className={icon}>Running</span>
+      </div>
+      <div data-thread-window="test">
+        <span className={shine}>Working</span>
+      </div>
+      <span className={icon}>Unrelated</span>
+    </>,
+  );
+  const activity = () => ({
+    animation: getComputedStyle(getByText("Running")).animation,
+    mask: getComputedStyle(getByText("Working")).maskImage,
+  });
+  const original = activity();
+  expect(original.animation).toContain("spin");
+  expect(original.mask).toContain("gradient");
+  return { panel, getByText, activity, original };
+}
+
+const still = { animation: "none", mask: "none" };
+
 describe("thread-list plugin", () => {
   it("applies the local motion switch immediately and remembers it after reload", async () => {
     const pluginId = "motion-test";
     const section = app.settingsSections.find((item) => item.id === "motion");
     if (!section) throw new Error("Missing motion settings");
-    const { getByText } = render(
-      <div data-thread-window="test">
-        <span className="animate-shine">Working</span>
-      </div>,
-    );
-    const mask = () => getComputedStyle(getByText("Working")).maskImage;
-    const original = mask();
+    const { activity, original } = renderActivity();
     for (const enabled of [false, true]) {
       const scripts = await mountPluginContentScripts(app, { pluginId });
       const slot = renderSlot(section, {}, { pluginId });
       try {
         const control = slot.getByRole("switch", { name: "Reduce motion" });
         expect(control.getAttribute("aria-checked")).toBe(String(enabled));
-        expect(mask()).toBe(enabled ? "none" : original);
+        expect(activity()).toEqual(enabled ? still : original);
         fireEvent.click(control);
         expect(control.getAttribute("aria-checked")).toBe(String(!enabled));
-        expect(mask()).toBe(enabled ? original : "none");
+        expect(activity()).toEqual(enabled ? original : still);
       } finally {
         slot.lifecycle.unmount();
         await scripts.lifecycle.dispose();
       }
-      expect(mask()).toBe(original);
+      expect(activity()).toEqual(original);
     }
     localStorage.removeItem(`bb.${pluginId}.reduceMotion`);
+  });
+
+  it("defaults to reduced motion on touch and follows other tabs without overriding system reduction", async () => {
+    const pluginId = "motion-touch";
+    const key = `bb.${pluginId}.reduceMotion`;
+    const section = app.settingsSections.find((item) => item.id === "motion");
+    if (!section) throw new Error("Missing motion settings");
+    const { activity, original } = renderActivity();
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media,
+      matches: media === "(pointer: coarse)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const scripts = await mountPluginContentScripts(app, { pluginId });
+    const slot = renderSlot(section, {}, { pluginId });
+    const matchingStyles = document.createElement("style");
+    const applyMedia = (query: string) => {
+      matchingStyles.textContent = Array.from(document.styleSheets)
+        .flatMap((sheet) => Array.from(sheet.cssRules))
+        .filter(
+          (rule) =>
+            rule instanceof CSSMediaRule &&
+            Array.from(rule.media).includes(query),
+        )
+        .flatMap((rule) =>
+          rule instanceof CSSMediaRule
+            ? Array.from(rule.cssRules, (item) => item.cssText)
+            : [],
+        )
+        .join("\n");
+    };
+    try {
+      document.head.appendChild(matchingStyles);
+      const control = slot.getByRole("switch", { name: "Reduce motion" });
+      expect(control.getAttribute("aria-checked")).toBe("true");
+      applyMedia("(pointer: coarse)");
+      expect(activity()).toEqual(still);
+      fireEvent.click(control);
+      applyMedia("(pointer: coarse)");
+      expect(activity()).toEqual(original);
+      applyMedia("(prefers-reduced-motion: reduce)");
+      expect(activity()).toEqual(still);
+      matchingStyles.remove();
+      localStorage.setItem(key, "true");
+      act(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", { key, newValue: "true" }),
+        );
+      });
+      expect(control.getAttribute("aria-checked")).toBe("true");
+      expect(activity()).toEqual(still);
+    } finally {
+      matchingStyles.remove();
+      slot.lifecycle.unmount();
+      await scripts.lifecycle.dispose();
+      vi.unstubAllGlobals();
+      localStorage.removeItem(key);
+    }
   });
 
   it("keeps the motion switch usable when browser storage rejects writes", async () => {
@@ -320,22 +399,10 @@ describe("thread-list plugin", () => {
   ])(
     "stops hidden %s and %s and restores host motion on reopen and unload",
     async (icon, shine) => {
-      const { container: panel, getByText } = render(
-        <>
-          <div data-bb-plugin="thread-list-extras">
-            <span className={icon}>Running</span>
-          </div>
-          <div data-thread-window="test">
-            <span className={shine}>Working</span>
-          </div>
-          <span className={icon}>Unrelated</span>
-        </>,
+      const { panel, getByText, activity, original } = renderActivity(
+        icon,
+        shine,
       );
-      const activity = () => ({
-        animation: getComputedStyle(getByText("Running")).animation,
-        mask: getComputedStyle(getByText("Working")).maskImage,
-      });
-      const original = activity();
       const unrelated = getComputedStyle(getByText("Unrelated")).animation;
       const scripts = await mountPluginContentScripts(app, {
         pluginId: "thread-list-extras",
