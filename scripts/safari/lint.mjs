@@ -14,9 +14,6 @@ function manifests(dir) {
       : [];
   });
 }
-for (const [dir, pkg] of manifests("plugins")) {
-  if (pkg.bb?.app) roots.push(join(dir, pkg.bb.app));
-}
 for (const [dir, pkg] of manifests("packages")) {
   for (const [key, value] of Object.entries(pkg.exports ?? {})) {
     const source = value.browser
@@ -39,6 +36,28 @@ const options = {
   baseUrl: process.cwd(),
   moduleResolution: ts.ModuleResolutionKind.Bundler,
 };
+const pluginOptions = new Map();
+for (const [dir, pkg] of manifests("plugins")) {
+  if (!pkg.bb?.app) continue;
+  roots.push(join(dir, pkg.bb.app));
+  const config = join(dir, "tsconfig.json");
+  if (!existsSync(config)) continue;
+  const { config: settings, error } = ts.readConfigFile(
+    config,
+    ts.sys.readFile,
+  );
+  if (error)
+    throw Error(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
+  const local = settings.compilerOptions?.paths ?? {};
+  const aliases = Object.entries(local).map(([key, targets]) => [
+    key,
+    targets.map((target) => join(dir, target)),
+  ]);
+  pluginOptions.set(dir, {
+    ...options,
+    paths: { ...paths, ...Object.fromEntries(aliases) },
+  });
+}
 const sources = new Set(roots);
 for (const file of sources) {
   const ast = ts.createSourceFile(
@@ -53,7 +72,7 @@ for (const file of sources) {
     const resolved = ts.resolveModuleName(
       name,
       join(process.cwd(), file),
-      options,
+      pluginOptions.get(file.split("/").slice(0, 2).join("/")) ?? options,
       ts.sys,
     ).resolvedModule;
     if (!resolved) return;

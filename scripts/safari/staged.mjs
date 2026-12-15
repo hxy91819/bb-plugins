@@ -9,7 +9,7 @@ const files = execFileSync(
   { maxBuffer: 16 * 1024 * 1024, encoding: "utf8" },
 )
   .split("\0")
-  .filter((file) => /\.[cm]?[jt]sx?$|\/package\.json$/.test(file));
+  .filter((file) => /\.[cm]?[jt]sx?$|\/(package|tsconfig)\.json$/.test(file));
 const root = mkdtempSync(join(tmpdir(), "safari-index-"));
 try {
   execFileSync(

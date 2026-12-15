@@ -25,7 +25,7 @@ try {
   );
   write(
     "plugins/demo/app.tsx",
-    'import type { Server } from "./server"; import "./sidebarThreadShortcuts"; import "./BrowserTabDeck";',
+    'import type { Server } from "./server"; import "./sidebarThreadShortcuts"; import "@/BrowserTabDeck";',
   );
   const bad =
     'URL.canParse(raw); el.checkVisibility(); process.getBuiltinModule("fs");';
@@ -36,6 +36,10 @@ try {
     "row.checkVisibility({visibilityProperty:true})",
   );
   write("plugins/demo/BrowserTabDeck.tsx", "URL.canParse(raw)");
+  write(
+    "plugins/demo/tsconfig.json",
+    JSON.stringify({ compilerOptions: { paths: { "@/*": ["./*"] } } }),
+  );
   mkdirSync(join(root, "apps/app/src"), { recursive: true });
   mkdirSync(join(root, "packages/demo/src"), { recursive: true });
   write("apps/app/src/app.ts", 'import "@bb/demo"');
