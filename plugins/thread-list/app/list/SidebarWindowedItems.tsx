@@ -196,12 +196,13 @@ export function SidebarWindowedItems({
       const viewport = scrollElement.getBoundingClientRect();
       const viewportTop = viewport.top - WINDOW_VIEWPORT_MARGIN_PX;
       const viewportBottom = viewport.bottom + WINDOW_VIEWPORT_MARGIN_PX;
-      for (const [key, element] of wrapperByKeyRef.current) {
-        if (realizedKeys.has(key) || !keySet.has(key)) {
-          continue;
-        }
+      for (const key of itemKeys) {
+        if (realizedKeys.has(key)) continue;
+        const element = wrapperByKeyRef.current.get(key);
+        if (!element) continue;
         const rect = element.getBoundingClientRect();
-        if (rect.bottom >= viewportTop && rect.top <= viewportBottom) {
+        if (rect.top > viewportBottom) break;
+        if (rect.bottom >= viewportTop) {
           promoted.add(key);
         }
       }

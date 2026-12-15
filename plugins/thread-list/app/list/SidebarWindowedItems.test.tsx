@@ -157,6 +157,39 @@ afterEach(() => {
 });
 
 describe("SidebarWindowedItems", () => {
+  it("promotes a moved row before paint without measuring the entire offscreen tail", () => {
+    const ref = { current: scrollElement };
+    const keys = Array.from({ length: 112 }, (_, index) => String(index));
+    const tree = (itemKeys: string[]) =>
+      withScrollRef(
+        ref,
+        <SidebarWindowedItems
+          itemKeys={itemKeys}
+          estimateRows={() => 1}
+          renderItem={(index) => <span>Row {itemKeys[index]}</span>}
+        />,
+      );
+    let measurements = 0;
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function (this: HTMLElement) {
+        if (this === scrollElement) return VIEWPORT_RECT;
+        measurements++;
+        const index = Array.from(this.parentElement?.children ?? []).indexOf(
+          this,
+        );
+        return new DOMRect(0, index * 30, 300, 30);
+      },
+    );
+
+    const { rerender } = render(tree(keys));
+    expect(screen.getByText("Row 0")).toBeTruthy();
+    expect(screen.queryByText("Row 111")).toBeNull();
+    measurements = 0;
+    rerender(tree(["111", ...keys.slice(0, -1)]));
+    expect(screen.getByText("Row 111")).toBeTruthy();
+    expect(measurements).toBeLessThan(10);
+  });
+
   it("mounts and focuses an offscreen item on request without refocusing on updates", () => {
     const tree = (focusItemKey?: string) =>
       withScrollRef(
