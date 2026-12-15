@@ -41,6 +41,9 @@ const restrictDragToVerticalAxis: Modifier = ({ transform }) => ({
 });
 
 const REORDER_MODIFIERS: Modifier[] = [restrictDragToVerticalAxis];
+const mouseOptions = { activationConstraint: { distance: 8 } };
+const touchOptions = { activationConstraint: { delay: 200, tolerance: 6 } };
+const keyboardOptions = { coordinateGetter: sortableKeyboardCoordinates };
 
 export interface UseReorderDndArgs {
   onDragEnd: (event: DragEndEvent) => void;
@@ -91,13 +94,9 @@ export function useReorderDnd({
   } = useDragClickSuppression();
   const isDraggingRef = useRef(false);
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(touchSensor, {
-      activationConstraint: { delay: 200, tolerance: 6 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
+    useSensor(MouseSensor, mouseOptions),
+    useSensor(touchSensor, touchOptions),
+    useSensor(KeyboardSensor, keyboardOptions),
   );
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {

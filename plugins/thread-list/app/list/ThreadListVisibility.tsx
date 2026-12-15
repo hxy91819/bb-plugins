@@ -144,9 +144,6 @@ export function ThreadListVisibility({
     });
     return () => cancelAnimationFrame(frame);
   }, [rowActionsThreadId]);
-  const customizeRowActions = (threadId: string) => {
-    setRowActionsThreadId(threadId);
-  };
   const finishCustomizingRowActions = useCallback(
     (restoreFocus: boolean) => {
       rowActionsFocusTarget.current = restoreFocus ? rowActionsThreadId : null;
@@ -186,7 +183,7 @@ export function ThreadListVisibility({
   };
   return (
     <VisibilityContext.Provider value={value}>
-      <CustomizeRowActionsContext.Provider value={customizeRowActions}>
+      <CustomizeRowActionsContext.Provider value={setRowActionsThreadId}>
         <ThreadRowActionsCustomizingContext.Provider
           value={rowActionsCustomizing}
         >

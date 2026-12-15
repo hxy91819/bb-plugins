@@ -1074,6 +1074,67 @@ describe("thread-list plugin", () => {
     },
   );
 
+  it("switches the active thread without resolving decorations again for unrelated rows", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const List = registration.component;
+    const listProps = props();
+    const decorations = vi.spyOn(
+      pluginSdk,
+      "experimental_useThreadRowDecorations",
+    );
+    try {
+      renderSlot(
+        {
+          component() {
+            const [active, setActive] = useState("thr_parent");
+            return (
+              <>
+                <button onClick={() => setActive("thr_child")}>
+                  Switch thread
+                </button>
+                <List {...listProps} activeThreadId={active} />
+              </>
+            );
+          },
+        },
+        {},
+        {
+          sidebarThreads: {
+            projects: PROJECTS,
+            sections: SECTIONS,
+            threads: THREADS,
+          },
+          sdk: { threads: { list: async () => [] } },
+          rpc: {
+            listPreferences: () => ({
+              preferences: {
+                ...defaultPreferences(),
+                organizationMode: "chronological",
+              },
+            }),
+          },
+        },
+      );
+      await screen.findByRole("link", {
+        name: "Open Personal thread in Personal",
+      });
+      const calls = () =>
+        new Set(decorations.mock.calls.map(([thread]) => thread.id));
+      const selected = () =>
+        document
+          .querySelector(".bb-sidebar-selected-row [data-sidebar-thread-id]")
+          ?.getAttribute("data-sidebar-thread-id");
+      expect(selected()).toBe("thr_parent");
+      expect(calls()).toContain("thr_personal");
+      decorations.mockClear();
+      fireEvent.click(screen.getByText("Switch thread"));
+      expect(selected()).toBe("thr_child");
+      expect(calls()).toEqual(new Set(["thr_parent", "thr_child"]));
+    } finally {
+      decorations.mockRestore();
+    }
+  });
+
   it("calls onNavigate when a thread row is opened", async () => {
     setPreferencesMirrorStorageForTest(null);
     const listProps = props();

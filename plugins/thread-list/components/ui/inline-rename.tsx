@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -163,18 +164,20 @@ export function useRenameController() {
     update(null);
   }, [update]);
 
-  return {
-    session,
-    start,
-    save,
-    cancel,
-    change: (draft: string) => {
+  const change = useCallback(
+    (draft: string) => {
       const current = sessionRef.current;
       if (current && !current.pending) {
         update({ ...current, draft, error: null, cannotRetry: false });
       }
     },
-  };
+    [update],
+  );
+
+  return useMemo(
+    () => ({ session, start, save, cancel, change }),
+    [session, start, save, cancel, change],
+  );
 }
 
 export type RenameController = ReturnType<typeof useRenameController>;
