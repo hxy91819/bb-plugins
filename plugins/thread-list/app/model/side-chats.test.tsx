@@ -15,7 +15,7 @@ import {
 } from "@get-bb/plugin-sdk/testing/app";
 
 installTestPluginRuntime();
-const { SideChatsSync, SideChatsPanel, sideChatsAtom } =
+const { SideChatsSync, SideChatsPanel, sideChatsAtom, useUnreadSideChats } =
   await import("./side-chats.js");
 
 function listedChat(overrides: Parameters<typeof makeThreadResponse>[0]) {
@@ -50,6 +50,127 @@ afterEach(() => {
 });
 
 describe("side-chat unread", () => {
+  it("shares a delayed paginated refresh and polls until the last consumer leaves", async () => {
+    vi.useFakeTimers();
+    const rows = Array.from({ length: 101 }, (_, i) =>
+      listedChat({
+        id: String(i),
+        sourceThreadId: i === 100 ? "owner" : "other",
+        visibility: "hidden",
+        latestAttentionAt: 200,
+        lastReadAt: 100,
+      }),
+    );
+    let read = false;
+    const list = vi.fn(async ({ offset = 0 }: { offset?: number } = {}) => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return rows.slice(offset, offset + 100).map((row) => ({
+        ...row,
+        lastReadAt: read ? 200 : 100,
+      }));
+    });
+    const sdk = { threads: { list } };
+    function Sidebar() {
+      const unread = useUnreadSideChats("owner", []);
+      return (
+        <>
+          <SideChatsSync />
+          <span>{unread ? "Unread" : "Read"}</span>
+        </>
+      );
+    }
+    const sidebar = renderSlot({ component: Sidebar }, {}, { sdk });
+    const panel = renderSlot(
+      { component: SideChatsPanel },
+      { threadId: "owner", params: null },
+      { sdk },
+    );
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    await advance(100);
+    fireEvent.focus(window);
+    await advance(100);
+    expect(list.mock.calls.map(([options]) => options?.offset)).toEqual([
+      0, 100,
+    ]);
+    expect(getDefaultStore().get(sideChatsAtom)).toHaveLength(101);
+    expect(screen.getByText("Unread")).toBeDefined();
+    expect(screen.getByRole("img")).toBeDefined();
+    read = true;
+    await advance(3000);
+    expect(list).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Read")).toBeDefined();
+    expect(screen.queryByRole("img")).toBeNull();
+    read = false;
+    await advance(2900);
+    sidebar.lifecycle.unmount();
+    await advance(100);
+    expect(screen.getByRole("img")).toBeDefined();
+    await advance(3000);
+    expect(list).toHaveBeenCalledTimes(8);
+    panel.lifecycle.unmount();
+    await advance(6000);
+    fireEvent.focus(window);
+    expect(list).toHaveBeenCalledTimes(8);
+  });
+
+  it.each(["focus", "visibilitychange"])(
+    "pauses while hidden and refreshes once when %s arrives first",
+    async (first) => {
+      vi.useFakeTimers();
+      const visibility = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue("hidden");
+      const list = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return [];
+      });
+      renderSlot(
+        { component: SideChatsSync },
+        {},
+        { sdk: { threads: { list } } },
+      );
+      fireEvent.focus(window);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(list).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      const visible = () =>
+        document.dispatchEvent(new Event("visibilitychange"));
+      const focus = () => fireEvent.focus(window);
+      const events = first === "focus" ? [focus, visible] : [visible, focus];
+      for (const send of events) {
+        send();
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      expect(list).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(list).toHaveBeenCalledTimes(2);
+      fireEvent.blur(window);
+      fireEvent.focus(window);
+      expect(list).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("still refreshes on a later focus after returning to an unfocused window", async () => {
+    vi.useFakeTimers();
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    const list = vi.fn(async () => []);
+    renderSlot(
+      { component: SideChatsSync },
+      {},
+      { sdk: { threads: { list } } },
+    );
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(4500);
+    fireEvent.focus(window);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps polling without notifying rows until a displayed side chat changes", async () => {
     let chat = listedChat({
       id: "side",
@@ -110,11 +231,12 @@ describe("side-chat unread", () => {
           finishOld = resolve;
         },
       );
-      renderSlot(
+      const old = renderSlot(
         { component: SideChatsSync },
         {},
         { sdk: { threads: { list: () => oldResponse } } },
       );
+      old.lifecycle.unmount();
       renderSlot(
         { component: SideChatsPanel },
         { threadId: "owner", params: null },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { atom, useAtomValue, useSetAtom } from "jotai";
+import { atom, useAtomValue, useStore } from "jotai";
 import {
   ThreadChat,
   useSdk,
@@ -40,7 +40,8 @@ function sameSideChats(
   );
 }
 
-let latestRefresh = 0;
+type Store = ReturnType<typeof useStore>;
+const polling = new WeakMap<Store, { consumers: number; stop: () => void }>();
 
 export function isSideChatUnread(
   chat: Pick<SideChat, "lastReadAt" | "latestAttentionAt">,
@@ -50,60 +51,97 @@ export function isSideChatUnread(
 
 export function useSideChatsSync(): void {
   const sdk = useSdk();
-  const setChats = useSetAtom(sideChatsAtom);
+  const store = useStore();
   useEffect(() => {
-    const controller = new AbortController();
-    let loading = false;
-    const refresh = async () => {
-      if (loading || document.visibilityState === "hidden") return;
-      loading = true;
-      const revision = ++latestRefresh;
-      try {
-        const chats: SideChat[] = [];
-        for (let offset = 0; ; offset += 100) {
-          const page = await sdk.threads.list({
-            archived: false,
-            includeHidden: true,
-            originKind: "fork",
-            originPluginId: "side-chat",
-            limit: 100,
-            offset,
-            signal: controller.signal,
-          });
-          chats.push(
-            ...page.filter(
-              (chat) =>
-                chat.visibility === "hidden" &&
-                chat.sourceThreadId !== null &&
-                chat.archivedAt === null &&
-                chat.deletedAt === null,
-            ),
-          );
-          if (page.length < 100) break;
-        }
-        if (!controller.signal.aborted && revision === latestRefresh)
-          setChats((previous) =>
-            sameSideChats(previous, chats) ? previous : chats,
-          );
-      } catch (error) {
-        if (!controller.signal.aborted)
-          console.warn("Loading side chats failed", error);
-      } finally {
-        loading = false;
+    let session = polling.get(store);
+    if (!session) {
+      session = { consumers: 0, stop: startPolling(sdk, store) };
+      polling.set(store, session);
+    }
+    session.consumers++;
+    return () => {
+      if (--session.consumers === 0) {
+        polling.delete(store);
+        session.stop();
       }
     };
+  }, [sdk, store]);
+}
+
+function startPolling(sdk: PluginBrowserBbSdk, store: Store) {
+  const controller = new AbortController();
+  let loading = false;
+  const refresh = async () => {
+    if (loading || document.visibilityState === "hidden") return;
+    loading = true;
+    try {
+      const chats: SideChat[] = [];
+      for (let offset = 0; ; offset += 100) {
+        const page = await sdk.threads.list({
+          archived: false,
+          includeHidden: true,
+          originKind: "fork",
+          originPluginId: "side-chat",
+          limit: 100,
+          offset,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        chats.push(
+          ...page.filter(
+            (chat) =>
+              chat.visibility === "hidden" &&
+              chat.sourceThreadId !== null &&
+              chat.archivedAt === null &&
+              chat.deletedAt === null,
+          ),
+        );
+        if (page.length < 100) break;
+      }
+      store.set(sideChatsAtom, (previous) =>
+        sameSideChats(previous, chats) ? previous : chats,
+      );
+    } catch (error) {
+      if (!controller.signal.aborted)
+        console.warn("Loading side chats failed", error);
+    } finally {
+      loading = false;
+    }
+  };
+  void refresh();
+  const pollInterval = 3000;
+  const timer = window.setInterval(() => void refresh(), pollInterval);
+  let resumeEvent: { type: string; time: number } | null = null;
+  const onBlur = () => {
+    resumeEvent = null;
+  };
+  const onResume = (event: Event) => {
+    if (document.visibilityState === "hidden") {
+      resumeEvent = null;
+      return;
+    }
+    const time = performance.now();
+    if (
+      resumeEvent &&
+      resumeEvent.type !== event.type &&
+      time - resumeEvent.time < pollInterval
+    ) {
+      resumeEvent = null;
+      return;
+    }
+    resumeEvent = { type: event.type, time };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 3000);
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    return () => {
-      controller.abort();
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [sdk, setChats]);
+  };
+  window.addEventListener("blur", onBlur);
+  window.addEventListener("focus", onResume);
+  document.addEventListener("visibilitychange", onResume);
+  return () => {
+    controller.abort();
+    window.clearInterval(timer);
+    window.removeEventListener("blur", onBlur);
+    window.removeEventListener("focus", onResume);
+    document.removeEventListener("visibilitychange", onResume);
+  };
 }
 
 export function SideChatsSync() {
