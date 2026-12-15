@@ -16,7 +16,13 @@ function unsupported(feature) {
         alternative_name,
         version_removed,
       }) => {
-        if (prefix || flags || alternative_name || version === false)
+        if (
+          prefix ||
+          flags ||
+          alternative_name ||
+          version === false ||
+          version === "preview"
+        )
           return false;
         const [major, minor = 0] = String(version)
           .replace("≤", "")
@@ -126,7 +132,8 @@ function create(context) {
     if (
       node.optional &&
       node.parent?.parent?.type === "LogicalExpression" &&
-      node.parent.parent.operator === "??"
+      node.parent.parent.operator === "??" &&
+      node.parent.parent.left === node.parent
     )
       return;
     let api;

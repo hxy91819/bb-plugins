@@ -55,13 +55,18 @@ try {
     }),
   );
   write("packages/demo/src/node.ts", bad);
-  write("packages/demo/src/browser.ts", "Promise.withResolvers()");
+  write(
+    "packages/demo/src/browser.ts",
+    "Promise.withResolvers();Error.isError(value);new MediaStreamTrackHandle()",
+  );
   const red = run();
   assert.equal(red.status, 1, red.stderr);
   for (const api of [
     "Element.checkVisibility",
     "URL.canParse",
     "Promise.withResolvers",
+    "Error.isError",
+    "MediaStreamTrackHandle",
   ])
     assert.ok((red.stdout + red.stderr).includes(api), red.stdout + red.stderr);
   write(
@@ -77,10 +82,15 @@ try {
     readFileSync(join(root, "plugins/demo/app.tsx"), "utf8") +
       'function test(){if(typeof Highlight==="undefined")return;new Highlight()}',
   );
-  write("packages/demo/src/browser.ts", "Promise.resolve()");
+  write(
+    "packages/demo/src/browser.ts",
+    "Promise.resolve(); URL.canParse?.(raw) ?? fallback(raw)",
+  );
   const green = run();
   assert.equal(green.status, 0, green.stdout + green.stderr);
   write("plugins/demo/app.tsx", 'if (!("canParse" in URL)) URL.canParse(raw);');
+  assert.equal(run().status, 1);
+  write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
   assert.equal(run().status, 1);
   console.log("Safari 16.4 regressions passed");
 } finally {
