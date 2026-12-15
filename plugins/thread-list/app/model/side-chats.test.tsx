@@ -153,6 +153,38 @@ describe("side-chat unread", () => {
     },
   );
 
+  it("refreshes on each distinct return within one polling interval", async () => {
+    vi.useFakeTimers();
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    const list = vi.fn(async () => []);
+    renderSlot(
+      { component: SideChatsSync },
+      {},
+      { sdk: { threads: { list } } },
+    );
+    const changeVisibility = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    changeVisibility("visible");
+    await vi.advanceTimersByTimeAsync(20);
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(20);
+    changeVisibility("hidden");
+    changeVisibility("visible");
+    expect(list).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(20);
+    fireEvent.focus(window);
+    expect(list).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(20);
+    fireEvent.focus(window);
+    expect(list).toHaveBeenCalledTimes(4);
+  });
+
   it("still refreshes on a later focus after returning to an unfocused window", async () => {
     vi.useFakeTimers();
     const visibility = vi
