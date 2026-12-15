@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BbNavigate,
@@ -14,7 +14,12 @@ import {
   installTestPluginRuntime,
   renderSlot,
 } from "@get-bb/plugin-sdk/testing/app";
-import { makePluginProject, sdkResult } from "../model/fixtures.js";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  makePluginProject,
+  makeSidebarThread,
+  sdkResult,
+} from "../model/fixtures.js";
 import {
   preferenceValueAtom,
   resetPreferencesSyncForTest,
@@ -34,23 +39,79 @@ afterEach(() => {
   resetPreferencesSyncForTest();
 });
 
-it("loads move destinations without subscribing to the full sidebar in paged mode", async () => {
-  const hook = vi.spyOn(sdkApp, "experimental_useSidebarThreads");
+it("pages the sidebar with the mobile move menu mounted without requesting full navigation", async () => {
+  const { ProjectList } = await import("../list/ProjectList.js");
+  const requests: string[] = [];
+  const sections = [
+    makeSection("sec_a", "Alpha"),
+    makeSection("sec_b", "Beta"),
+  ];
+  const projects = [makePluginProject()];
+  const first = [makeSidebarThread({ id: "one", title: "Recent thread" })];
+  const both = [
+    ...first,
+    makeSidebarThread({ id: "two", title: "Older thread" }),
+  ];
+  // The pinned test SDK predates pagination. Model BB 0.52's
+  // plugin-sidebar-hooks.ts at the enabled useSidebarNavigation boundary.
+  // Record subscriptions before host cache deduplication, never render counts.
+  const hook = vi
+    .spyOn(sdkApp, "experimental_useSidebarThreads")
+    .mockImplementation(function useNavigation(options) {
+      const query = options as
+        | {
+            experimental_enabled?: boolean;
+            experimental_paginateActive?: boolean;
+          }
+        | undefined;
+      const enabled = query?.experimental_enabled !== false;
+      const view =
+        query?.experimental_paginateActive === true ? "compact" : "full";
+      const [more, setMore] = useState(false);
+      useEffect(() => {
+        if (enabled) requests.push(view);
+      }, [enabled, view]);
+      return {
+        status: enabled ? "ready" : "loading",
+        projects,
+        sections: enabled ? sections : [],
+        threads: !enabled ? [] : more || view === "full" ? both : first,
+        experimental_archived: null,
+        experimental_page:
+          view === "compact" && enabled
+            ? {
+                hasNextPage: !more,
+                isFetchingNextPage: false,
+                isFetchNextPageError: false,
+                fetchNextPage: async () => {
+                  requests.push("compact:next");
+                  setMore(true);
+                },
+              }
+            : undefined,
+      };
+    });
   try {
-    renderMove();
-    await waitFor(() =>
-      expect(hook).toHaveBeenCalledWith(
-        expect.objectContaining({
-          experimental_enabled: true,
-          experimental_paginateActive: true,
-        }),
-      ),
+    const { item } = renderMove(
+      "chronological",
+      <TooltipProvider>
+        <ProjectList activeThreadId={null} />
+      </TooltipProvider>,
     );
-    for (const [options] of hook.mock.calls) {
-      expect(options).toEqual(
-        expect.objectContaining({ experimental_paginateActive: true }),
-      );
-    }
+    const more = await screen.findByRole("button", {
+      name: "Load more threads",
+    });
+    const older = () => document.querySelector(`a[href="${both[1].href}"]`);
+    expect(older()).toBeNull();
+    expect(item(makeTarget())?.choices?.items).toContainEqual(
+      expect.objectContaining({ label: "Beta" }),
+    );
+    fireEvent.click(more);
+    await waitFor(() => expect(older()).toBeTruthy());
+    expect(
+      screen.queryByRole("button", { name: "Load more threads" }),
+    ).toBeNull();
+    expect(requests).toEqual(["compact", "compact", "compact:next"]);
   } finally {
     hook.mockRestore();
   }
@@ -105,6 +166,7 @@ function StoreHarness({
 
 function renderMove(
   organizationMode: "chronological" | "project" = "chronological",
+  sidebar?: ReactNode,
 ) {
   const store = createStore();
   const collected: { current: Collected | null } = { current: null };
@@ -112,7 +174,15 @@ function renderMove(
   const update = vi.fn(sdkResult({ ok: true }));
   const slot = renderSlot(
     { component: StoreHarness },
-    { children: <Probe collected={collected} />, store },
+    {
+      children: (
+        <>
+          {sidebar}
+          <Probe collected={collected} />
+        </>
+      ),
+      store,
+    },
     {
       sidebarThreads: {
         threads: [],

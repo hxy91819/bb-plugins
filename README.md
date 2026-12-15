@@ -54,3 +54,25 @@ AGY 的独立启动辅助文件见 [tools/agy-launch](tools/agy-launch/README.md
 集合清单以 [.bb/plugins.json](.bb/plugins.json) 为准。插件的用途、命令与操作限制留在各自目录；新增或升级插件时分别运行它的检查，再运行受影响的联合流程。既有插件保持 `team`、`bookmarks`、`acp-profile-icons` 的 ID 和追加式迁移，保证存储身份连续。
 
 导入来源及精确 commit 见 [migration-origins.json](migration-origins.json)。迁出的 BB 源码与 UI 组件使用上游 MIT License；第三方素材许可保留在对应插件目录。
+
+### BB 0.52 浏览器基准
+
+在 Linux、Node 24、仓库根目录运行。先按上面的集合基线安装依赖，确保 `thread-list` 和 `composer-tools` 已完成安装，再安装对应的浏览器。传入解压后的 0.52 runtime 目录，仅用于本次隔离测量。按宿主约定通过资源隔离 runner 执行。
+
+```sh
+plugins/composer-tools/node_modules/.bin/playwright install chromium webkit
+npm run --silent benchmark:browser -- "$BB_052_DIR" both 3 > browser.json
+```
+
+引擎可选 `chromium`、`webkit` 或 `both`，默认两者各一轮。脚本在临时 HOME 和数据目录中启动回环地址的 BB 服务与 host，复制当前两个插件并安装，停用内置旧版 `thread-list` 并启用侧栏分页，写入 112 个合成会话，其中两个各有 160 轮回复。无需模型或现有账号。页面 fetch 限于该实例以跳过本机 daemon 探测，退出时回收临时实例。数据生成依赖 0.52 的 SQLite 事件结构，升级时需复核。
+
+每轮用全新浏览器上下文访问一次（cold），在同一页再次导航（warm），保留浏览器缓存。分组描述每组开始时的浏览器状态，服务端及操作系统缓存跨轮共享。每组依次执行以下场景。
+
+- 首次加载和四次交替轻点切换。等待目标 URL、合成消息和侧栏行可见，再等两帧。
+- 静置阅读 6.5 秒，随后模拟滚轮意图并逐帧往返各滚动 30 次，每次 120 CSS 像素。
+- 三次轻点编辑器并把视口高度从 834 缩到 514，再恢复，分别等待 300 毫秒。
+- 模拟页面隐藏 6.5 秒，再触发可见和焦点事件，观察恢复 1.5 秒。暖组最后实际点击一次“查看更多”，核对返回非空下一页。每轮 navigation 必须记录 compact 请求、零全量请求和一次翻页。
+
+JSON 按 `browsers[].rounds[].samples[]` 保存原始样本。固定宿主、引擎版本、数据规模，按 group、scenario 和同组出现次序跨轮比较中位数。elapsedMs 包括自动化等待，load 从导航开始，切换另记触摸到路由变化与内容就绪的时间。同步记录帧间隔、长任务、DOM、焦点、请求数、侧栏请求类型、HTTP 与页面错误，Chromium 另有 CDP 脚本、布局、样式耗时和堆大小。缺失指标为 null，整轮均不可用的指标见 unavailable。计时不作 CI 门槛。两种引擎均为触屏模拟，平台和触点数模拟宽屏 iPad；视口变化与可见性事件无法验证真机软键盘、Safari 页面平移或系统后台冻结。
+
+常规 `npm test` 中的 `thread-list` 测试同时挂载侧栏与常驻移动菜单，检查启用的 SDK 订阅和翻页结果。已有选中切换、侧聊轮询和 `composer-tools` 焦点用例继续单独运行。
