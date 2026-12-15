@@ -306,7 +306,7 @@ await withFixture(runtime, async (fixture) => {
     try {
       const result = { name, version: browser.version(), rounds: [] };
       for (let i = 0; i < +repeat; i++) {
-        const page = await browser.newPage({
+        const context = await browser.newContext({
           viewport,
           deviceScaleFactor: 2,
           isMobile: true,
@@ -314,7 +314,7 @@ await withFixture(runtime, async (fixture) => {
           serviceWorkers: "block",
         });
         const navigation = { compact: 0, full: 0, pages: 0 };
-        page.on("request", (r) => {
+        context.on("request", (r) => {
           const url = new URL(r.url());
           if (url.pathname.endsWith("/sidebar-bootstrap"))
             navigation[
@@ -323,14 +323,18 @@ await withFixture(runtime, async (fixture) => {
           if (url.pathname.endsWith("/threads/sidebar-page"))
             navigation.pages++;
         });
-        await page.addInitScript(instrument);
-        const cdp =
-          name === "chromium" ? await page.context().newCDPSession(page) : null;
-        await cdp?.send("Performance.enable");
+        await context.addInitScript(instrument);
         const samples = [];
         for (const group of ["cold", "warm"]) {
           console.error(name, i + 1, group);
+          // Close the previous document before collecting this group's errors.
+          // WebKit reports aborted in-flight polls during navigation.
+          const page = await context.newPage();
+          const cdp =
+            name === "chromium" ? await context.newCDPSession(page) : null;
+          await cdp?.send("Performance.enable");
           samples.push(...(await run(page, fixture, group, cdp)));
+          await page.close();
         }
         assert(
           navigation.compact > 0 &&
@@ -339,7 +343,7 @@ await withFixture(runtime, async (fixture) => {
           JSON.stringify(navigation),
         );
         result.rounds.push({ navigation, samples });
-        await page.context().close();
+        await context.close();
       }
       result.unavailable = Object.keys(result.rounds[0].samples[0]).filter(
         (k) =>
