@@ -1,0 +1,99 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import ts from "typescript";
+
+const roots = [];
+const paths = { "@/*": ["apps/app/src/*"] };
+function manifests(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const file = join(dir, name, "package.json");
+    return existsSync(file)
+      ? [[dirname(file), JSON.parse(readFileSync(file, "utf8"))]]
+      : [];
+  });
+}
+for (const [dir, pkg] of manifests("plugins")) {
+  if (pkg.bb?.app) roots.push(join(dir, pkg.bb.app));
+}
+for (const [dir, pkg] of manifests("packages")) {
+  for (const [key, value] of Object.entries(pkg.exports ?? {})) {
+    const source = value.browser
+      ? pkg.exports["./browser"]?.source
+      : value.source;
+    if (source) paths[pkg.name + key.slice(1)] = [join(dir, source)];
+  }
+}
+const excluded =
+  /(^|\/)(__tests__|tests?|fixtures|stories|scripts|node_modules|dist)\/|\.(test|spec|stories|d)\.[cm]?[jt]sx?$/;
+if (existsSync("apps/app/src"))
+  roots.push(
+    ...ts.sys
+      .readDirectory("apps/app/src", [".ts", ".tsx", ".js", ".jsx"])
+      .filter((file) => !excluded.test(file)),
+  );
+const options = {
+  allowJs: true,
+  paths,
+  baseUrl: process.cwd(),
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+};
+const sources = new Set(roots);
+for (const file of sources) {
+  const ast = ts.createSourceFile(
+    file,
+    readFileSync(file, "utf8"),
+    ts.ScriptTarget.Latest,
+  );
+  function include(specifier) {
+    if (!specifier || !ts.isStringLiteral(specifier)) return;
+    const name = specifier.text;
+    if (!name.startsWith(".") && !name.startsWith("@")) return;
+    const resolved = ts.resolveModuleName(
+      name,
+      join(process.cwd(), file),
+      options,
+      ts.sys,
+    ).resolvedModule;
+    if (!resolved) return;
+    const path = relative(".", resolved.resolvedFileName);
+    if (
+      !excluded.test(path) &&
+      /^(apps\/app\/src|plugins|packages)\//.test(path)
+    )
+      sources.add(path);
+  }
+  function visit(node) {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings ?? node.exportClause;
+      if (
+        node.isTypeOnly ||
+        clause?.isTypeOnly ||
+        (!clause?.name &&
+          bindings?.elements?.length &&
+          bindings.elements.every((item) => item.isTypeOnly))
+      )
+        return;
+      include(node.moduleSpecifier);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+    )
+      include(node.arguments[0]);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+}
+const files = [...sources];
+console.log("Checking", files.length, "browser sources");
+if (!files.length) throw Error("No browser sources found");
+const dir = import.meta.dirname;
+const result = spawnSync(
+  join(dir, "../../node_modules/.bin/oxlint"),
+  ["-c", join(dir, "oxlint.json"), ...files],
+  { stdio: "inherit" },
+);
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;

@@ -1,0 +1,7 @@
+[
+  {
+    "file": "plugins/thread-list/app/model/automation-threads.ts",
+    "call": "AbortSignal.any([\n        request.signal,\n        AbortSignal.timeout(PARENT_LOOKUP_TIMEOUT_MS),\n      ])",
+    "reason": "Existing ancestry lookup needs cancellation on unmount and per-attempt timeout across retries. Preserve both when backporting."
+  }
+]

@@ -21,8 +21,10 @@ jobs:
           node-version: 24.15.0
           cache: npm
           cache-dependency-path: |
+            package-lock.json
             plugins/*/package-lock.json
             tools/*/package-lock.json
+      - run: npm ci --ignore-scripts
       - run: npm ci --prefix tools/agy-launch --ignore-scripts
       - run: node --check tools/agy-launch/agy-entry.mjs
       - run: npm audit --prefix tools/agy-launch

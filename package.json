@@ -9,7 +9,9 @@
     "test": "npm run test:runner && node scripts/verify.mjs test",
     "build": "node scripts/verify.mjs build",
     "format:check": "node scripts/verify.mjs format",
-    "lint": "node scripts/verify.mjs lint",
+    "prepare": "node scripts/safari/install.mjs",
+    "lint": "npm run lint:safari && node scripts/verify.mjs lint",
+    "lint:safari": "node scripts/safari/test.mjs && node scripts/safari/lint.mjs",
     "test:migration": "node scripts/smoke-migration.mjs",
     "test:runner": "node --test scripts/verify.test.mjs scripts/sidebar-coexistence.test.mjs",
     "benchmark:browser": "node scripts/browser-benchmark.mjs",
@@ -17,5 +19,10 @@
   },
   "engines": {
     "node": ">=24"
+  },
+  "devDependencies": {
+    "@mdn/browser-compat-data": "8.1.13",
+    "oxlint": "1.96.0",
+    "typescript": "6.0.3"
   }
 }

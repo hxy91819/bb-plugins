@@ -1,0 +1,6 @@
+{
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "jsPlugins": ["./rule.mjs"],
+  "rules": { "safari/compat": "error" }
+}
