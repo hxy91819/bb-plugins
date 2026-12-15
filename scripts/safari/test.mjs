@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   readFileSync,
   mkdirSync,
@@ -12,9 +12,13 @@ import { join } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "safari-"));
 const write = (file, source) => writeFileSync(join(root, file), source);
-const run = () =>
-  spawnSync(process.execPath, [import.meta.dirname + "/lint.mjs"], {
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+);
+const run = (script = "lint.mjs") =>
+  spawnSync(process.execPath, [join(import.meta.dirname, script)], {
     cwd: root,
+    env,
     encoding: "utf8",
   });
 try {
@@ -59,6 +63,8 @@ try {
     "packages/demo/src/browser.ts",
     "Promise.withResolvers();Error.isError(value);new MediaStreamTrackHandle()",
   );
+  execFileSync("git", ["init", "-q"], { cwd: root, env });
+  execFileSync("git", ["add", "-f", "."], { cwd: root, env });
   const red = run();
   assert.equal(red.status, 1, red.stderr);
   for (const api of [
@@ -68,7 +74,10 @@ try {
     "Error.isError",
     "MediaStreamTrackHandle",
   ])
-    assert.ok((red.stdout + red.stderr).includes(api), red.stdout + red.stderr);
+    assert.ok(
+      (red.stdout + red.stderr).includes(api + " is unavailable"),
+      red.stdout + red.stderr,
+    );
   write(
     "plugins/demo/sidebarThreadShortcuts.ts",
     'typeof row.checkVisibility === "function" ? row.checkVisibility() : row.getClientRects().length',
@@ -88,6 +97,9 @@ try {
   );
   const green = run();
   assert.equal(green.status, 0, green.stdout + green.stderr);
+  const staged = run("staged.mjs");
+  assert.equal(staged.status, 1, staged.stdout + staged.stderr);
+  assert.match(staged.stdout + staged.stderr, /URL\.canParse is unavailable/);
   write("plugins/demo/app.tsx", 'if (!("canParse" in URL)) URL.canParse(raw);');
   assert.equal(run().status, 1);
   write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
