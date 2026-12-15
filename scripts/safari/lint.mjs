@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import ts from "typescript";
+import baseline from "./baseline.json" with { type: "json" };
 
 const roots = [];
 const paths = { "@/*": ["apps/app/src/*"] };
@@ -116,3 +118,17 @@ const result = spawnSync(
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;
+if (result.status === 0) {
+  for (const { file, sha256 } of baseline) {
+    if (
+      sha256 &&
+      (!existsSync(file) ||
+        createHash("sha256").update(readFileSync(file)).digest("hex") !==
+          sha256)
+    ) {
+      console.warn(
+        `Inactive Safari waiver: ${file}. Remove it once the fix reaches the branch base.`,
+      );
+    }
+  }
+}

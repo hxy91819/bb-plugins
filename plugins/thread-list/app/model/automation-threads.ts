@@ -14,6 +14,25 @@ const PARENT_LOOKUP_TIMEOUT_MS = 6_000;
 const INITIAL_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
 
+function parentLookupSignal(request: AbortSignal) {
+  const timeout = AbortSignal.timeout(PARENT_LOOKUP_TIMEOUT_MS);
+  if (typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any([request, timeout]), dispose: undefined };
+  }
+  const attempt = new AbortController();
+  const cancel = () => attempt.abort(request.reason);
+  const expire = () => attempt.abort(timeout.reason);
+  const dispose = () => {
+    attempt.signal.removeEventListener("abort", dispose);
+    request.removeEventListener("abort", cancel);
+    timeout.removeEventListener("abort", expire);
+  };
+  attempt.signal.addEventListener("abort", dispose, { once: true });
+  request.addEventListener("abort", cancel);
+  timeout.addEventListener("abort", expire);
+  return { signal: attempt.signal, dispose };
+}
+
 export function useAutomationThreadPartition(
   threads: readonly PluginSidebarThread[],
   enabled: boolean,
@@ -40,10 +59,7 @@ export function useAutomationThreadPartition(
     let timer: number | undefined;
     let retryDelay = INITIAL_RETRY_MS;
     const lookup = async () => {
-      const signal = AbortSignal.any([
-        request.signal,
-        AbortSignal.timeout(PARENT_LOOKUP_TIMEOUT_MS),
-      ]);
+      const { signal, dispose } = parentLookupSignal(request.signal);
       const results = await Promise.all(
         missingIds.map(async (id) => {
           try {
@@ -58,7 +74,7 @@ export function useAutomationThreadPartition(
               : null;
           }
         }),
-      );
+      ).finally(dispose);
       if (request.signal.aborted) return;
       const resolved = results.filter((entry) => entry !== null);
       if (resolved.length > 0) {

@@ -771,6 +771,67 @@ describe("thread-list plugin", () => {
     expect(entry.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("renews the ancestry timeout and cancels retries on unmount without AbortSignal.any", async () => {
+    setPreferencesMirrorStorageForTest(null);
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "any");
+    vi.useFakeTimers();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(
+          () => controller.abort(new DOMException("", "TimeoutError")),
+          ms,
+        );
+        return controller.signal;
+      });
+    try {
+      const attempts: AbortSignal[] = [];
+      const get = ({ signal }: { signal?: AbortSignal }) => {
+        if (!signal) throw new Error("Missing lookup signal");
+        attempts.push(signal);
+        if (attempts.length === 1) return Promise.reject(new Error("Offline"));
+        return new Promise<never>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        });
+      };
+      const child = makeSidebarThread({
+        id: "thr_timeout_child",
+        projectId: "proj_app",
+        title: "Checking parent",
+        parentThreadId: "thr_timeout_parent",
+      });
+      renderList(
+        {},
+        {
+          sidebarThreads: { projects: PROJECTS, threads: [child] },
+          sdk: { threads: { get } },
+        },
+      );
+      expect(attempts).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(6999));
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0].aborted).toBe(false);
+      expect(attempts[1].aborted).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(2001));
+      expect(attempts[1].reason.name).toBe("TimeoutError");
+      expect(attempts).toHaveLength(3);
+      expect(attempts[2].aborted).toBe(false);
+      cleanup();
+      expect(attempts[2].reason.name).toBe("AbortError");
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(attempts[0].aborted).toBe(false);
+      expect(attempts).toHaveLength(3);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+      if (any) Object.defineProperty(AbortSignal, "any", any);
+    }
+  });
+
   it("retries a transient ancestry lookup failure without flashing the automation descendant in the main list", async () => {
     setPreferencesMirrorStorageForTest(null);
     const child = makeSidebarThread({

@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   readFileSync,
+  copyFileSync,
+  symlinkSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "safari-"));
 const write = (file, source) => writeFileSync(join(root, file), source);
@@ -16,7 +18,7 @@ const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
 );
 const run = (script = "lint.mjs") =>
-  spawnSync(process.execPath, [join(import.meta.dirname, script)], {
+  spawnSync(process.execPath, [resolve(import.meta.dirname, script)], {
     cwd: root,
     env,
     encoding: "utf8",
@@ -104,6 +106,40 @@ try {
   assert.equal(run().status, 1);
   write("plugins/demo/app.tsx", "fallback(raw) ?? URL.canParse?.(raw)");
   assert.equal(run().status, 1);
+  const fixture = join(root, "scripts/safari");
+  mkdirSync(fixture, { recursive: true });
+  symlinkSync(
+    join(import.meta.dirname, "../../node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
+  for (const file of ["rule.mjs", "oxlint.json", "lint.mjs"]) {
+    copyFileSync(join(import.meta.dirname, file), join(fixture, file));
+  }
+  const file = "plugins/demo/app.tsx";
+  write(
+    "scripts/safari/baseline.json",
+    JSON.stringify([
+      {
+        file,
+        call: "AbortSignal.any(signals)",
+        reason: "fixture",
+        sha256: "0".repeat(64),
+      },
+    ]),
+  );
+  const scan = () => run(join(fixture, "lint.mjs"));
+  write(file, "AbortSignal.any(signals)");
+  const changed = scan();
+  assert.equal(changed.status, 1, changed.stderr);
+  assert.match(
+    changed.stdout + changed.stderr,
+    /AbortSignal.any is unavailable/,
+  );
+  write(file, "fallback(signals)");
+  const fixed = scan();
+  assert.equal(fixed.status, 0, fixed.stderr);
+  assert.match(fixed.stderr, /Inactive Safari waiver: plugins\/demo\/app.tsx/);
   console.log("Safari 16.4 regressions passed");
 } finally {
   rmSync(root, { recursive: true });
