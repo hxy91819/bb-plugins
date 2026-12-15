@@ -11,8 +11,9 @@
     "format:check": "node scripts/verify.mjs format",
     "lint": "node scripts/verify.mjs lint",
     "test:migration": "node scripts/smoke-migration.mjs",
-    "test:runner": "node --test scripts/verify.test.mjs",
-    "benchmark:browser": "node scripts/browser-benchmark.mjs"
+    "test:runner": "node --test scripts/verify.test.mjs scripts/sidebar-coexistence.test.mjs",
+    "benchmark:browser": "node scripts/browser-benchmark.mjs",
+    "check:sidebar": "node scripts/sidebar-coexistence.mjs"
   },
   "engines": {
     "node": ">=24"

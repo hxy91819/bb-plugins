@@ -83,13 +83,21 @@ function seed(data, projectId, hostId, path) {
       }
     }
     db.exec("COMMIT");
-    return ids.slice(0, 2);
+    return ids;
   } finally {
     db.close();
   }
 }
 
-export async function withFixture(runtimeDir, measure) {
+export async function withFixture(
+  runtimeDir,
+  measure,
+  {
+    provider = "thread-list-extras/thread-list",
+    builtin = false,
+    pagination = true,
+  } = {},
+) {
   const runtime = resolve(runtimeDir);
   const { version, tag, source } = JSON.parse(
     await readFile(join(runtime, "release.json"), "utf8"),
@@ -191,18 +199,18 @@ export async function withFixture(runtimeDir, measure) {
       await symlink(join(from, "node_modules"), join(to, "node_modules"));
       await cli("plugin", "install", "path:" + to, "--yes");
     }
+    const plugins = (await cli("plugin", "list")).plugins;
+    const threadList = plugins.find((p) => p.id === "thread-list");
+    assert(threadList, "Missing built-in thread-list");
+    if (threadList.enabled !== builtin)
+      await cli("plugin", builtin ? "enable" : "disable", "thread-list");
+    await cli("settings", "ui", "set", "sidebar.threadListProvider", provider);
     await cli(
       "settings",
-      "ui",
-      "set",
-      "sidebar.threadListProvider",
-      "thread-list-extras/thread-list",
+      "experiment",
+      "sidebarPagination",
+      String(pagination),
     );
-    await cli("settings", "experiment", "sidebarPagination", "true");
-    const plugins = (await cli("plugin", "list")).plugins;
-    // Its resident move menu reads the full list even with another provider selected.
-    if (plugins.find((p) => p.id === "thread-list")?.enabled)
-      await cli("plugin", "disable", "thread-list");
     const path = join(directory, "project");
     await mkdir(path);
     const { id: projectId } = await request("/api/v1/projects", {
@@ -211,6 +219,7 @@ export async function withFixture(runtimeDir, measure) {
     });
     const threadIds = seed(data, projectId, hostId, path);
     return await measure({
+      cli,
       origin,
       projectId,
       threadIds,

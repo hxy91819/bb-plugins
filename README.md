@@ -64,6 +64,16 @@ plugins/composer-tools/node_modules/.bin/playwright install chromium webkit
 npm run --silent benchmark:browser -- "$BB_052_DIR" both 3 > browser.json
 ```
 
+针对 [#28](https://github.com/hxy91819/bb/issues/28) 和 [#33](https://github.com/hxy91819/bb/issues/33) 的侧栏共存检查使用相同的安装和隔离环境，只需 Chromium。提交侧栏或宿主相关改动前，从插件仓库根目录执行以下命令，`BB_052_DIR` 指向实际待验运行时。回放时检出报告中 `collection` 指定的版本，并核对 `runtime.source` 和内置插件的 `builtinAppSha256`。
+
+```sh
+npm run --silent check:sidebar -- "$BB_052_DIR" > sidebar.json
+```
+
+检查在增强列表选中、分页开启时依次停用内置列表、启用、将内置排序改为创建时间、再次停用，最后让增强列表也按创建时间排序，作为主动请求全量数据的正对照。每次用新页面检查首屏、切换会话并切回、实时改名后的标题与翻页按钮。共存时额外检查移动菜单，并放大视口核对完整行 ID，模拟下一页失败后重试。JSON 分阶段记录 `sidebar-bootstrap` 的 compact 和未带 view 的 full。验收失败返回非零退出码。未修复的 0.52.0 包会因共存时多发 full 而失败。
+
+CI 的 `npm test` 始终检查报告器能否拒绝旧行为和不完整样本。在 CI 的 Run workflow 中填入 `sidebar_runtime` 可直接检查指定的 0.52 Linux x64 fork Release。用包含修复的发布 tag 设置仓库变量 `BB_SIDEBAR_RUNTIME_TAG` 后，push 和 PR 也会运行 Chromium 检查。未指定 tag 时只运行报告器用例，集合构建仍使用 `bb-runtime.json`。
+
 引擎可选 `chromium`、`webkit` 或 `both`，默认两者各一轮。脚本在临时 HOME 和数据目录中启动回环地址的 BB 服务与 host，复制当前两个插件并安装，停用内置旧版 `thread-list` 并启用侧栏分页，写入 112 个合成会话，其中两个各有 160 轮回复。无需模型或现有账号。页面 fetch 限于该实例以跳过本机 daemon 探测，退出时回收临时实例。数据生成依赖 0.52 的 SQLite 事件结构，升级时需复核。
 
 每轮用全新浏览器上下文访问一次（cold），关闭页面后在同一上下文开新页访问（warm），保留浏览器缓存。分组描述每组开始时的浏览器状态，服务端及操作系统缓存跨轮共享。每组依次执行以下场景。
