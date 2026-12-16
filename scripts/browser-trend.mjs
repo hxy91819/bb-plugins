@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,8 +82,15 @@ export function compare(c1, c2, a, b, control) {
 export async function save(dir, time, tag, report) {
   await mkdir(dir, { recursive: true });
   const path = join(dir, time + "-" + tag + ".json");
-  await writeFile(path, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
-  return path;
+  const staging = await mkdtemp(join(dir, ".saving-"));
+  try {
+    const file = join(staging, "report");
+    await writeFile(file, JSON.stringify(report, null, 2) + "\n");
+    await link(file, path);
+    return path;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 export async function readBaseline(path, context) {
@@ -142,18 +149,26 @@ async function download(dir, tag) {
   return { tag, source, sha256: hash };
 }
 
-async function history(report, baseline) {
+export async function history(report, baseline, dir = directory) {
   const { context, samples, previous, candidate } = report;
-  const files = (await readdir(directory)).filter((name) => name.endsWith(".json")).sort();
+  const files = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort();
   const compatible = [];
+  report.skippedHistory = [];
   for (const name of files) {
-    const path = join(directory, name);
-    const entry = JSON.parse(await readFile(path, "utf8"));
-    if (entry.status === "ok" && isDeepStrictEqual(entry.context, context)) compatible.push(path);
+    const path = join(dir, name);
+    const data = await readFile(path, "utf8");
+    try {
+      const entry = JSON.parse(data);
+      if (entry?.status !== "ok" || !isDeepStrictEqual(entry.context, context)) continue;
+      assert.match(entry.candidate?.tag, tagPattern);
+      validate(entry.samples?.B);
+      compatible.push({ path, tag: entry.candidate.tag });
+    } catch {
+      report.skippedHistory.push(name);
+    }
   }
-  const last =
-    compatible.findLast((path) => path.endsWith("-" + previous.tag + ".json")) ?? compatible.at(-1);
-  const paths = new Set([baseline ?? last, compatible[0]]);
+  const last = compatible.findLast((entry) => entry.tag === previous.tag) ?? compatible.at(-1);
+  const paths = new Set([baseline ?? last?.path, compatible[0]?.path]);
   report.history = [];
   for (const path of paths) {
     if (!path) continue;
@@ -167,6 +182,35 @@ async function history(report, baseline) {
     );
     report.history.push({ path, reference: prior.candidate, ...comparison });
   }
+}
+
+export function checkout(root) {
+  const git = (...args) => command("git", "-C", root, ...args);
+  const inputs = [
+    "plugins/thread-list",
+    "plugins/composer-tools",
+    "scripts/browser-fixture.mjs",
+    "scripts/browser-trend-measure.mjs",
+  ];
+  const collection = git("rev-parse", "HEAD");
+  const fixture = git("ls-tree", collection, ...inputs);
+  function verify() {
+    assert.equal(
+      git("status", "--porcelain", "--", ...inputs, "scripts/browser-trend.mjs"),
+      "",
+      "Uncommitted measurement changes",
+    );
+    assert.equal(git("rev-parse", "HEAD"), collection, "Collection changed during measurement");
+  }
+  verify();
+  return { collection, fixture, verify };
+}
+
+export function recordSample(context, sample) {
+  validateSample(sample);
+  assert.match(sample.browser, /^\d/);
+  context.browser ??= sample.browser;
+  assert.equal(sample.browser, context.browser);
 }
 
 async function run(report, args) {
@@ -200,23 +244,9 @@ async function run(report, args) {
   for (const tag of [a, b]) assert.match(tag, tagPattern);
   report.tags = [a, b];
   report.replay = "npm run --silent benchmark:trend -- " + a + " " + b;
-  const git = (...args) => command("git", "-C", join(import.meta.dirname, ".."), ...args);
-  report.collection = git("rev-parse", "HEAD");
-  const inputs = [
-    "plugins/thread-list",
-    "plugins/composer-tools",
-    "scripts/browser-fixture.mjs",
-    "scripts/browser-trend-measure.mjs",
-  ];
-  const fingerprint = () => git("ls-tree", "HEAD", ...inputs);
-  const clean = () =>
-    assert.equal(
-      git("status", "--porcelain", "--", ...inputs),
-      "",
-      "Uncommitted measurement changes",
-    );
-  clean();
-  report.context = { version: 1, host: hostname(), node: process.version, fixture: fingerprint() };
+  const check = checkout(join(import.meta.dirname, ".."));
+  report.collection = check.collection;
+  report.context = { version: 1, host: hostname(), node: process.version, fixture: check.fixture };
   const { measure } = await import("./browser-trend-measure.mjs");
   const dir = await mkdtemp(join(tmpdir(), "bb-trend-"));
   try {
@@ -228,13 +258,10 @@ async function run(report, args) {
       const tag = arm === "B" ? b : a;
       console.error(new Date().toISOString(), arm, tag);
       const sample = await measure(join(dir, tag));
-      validateSample(sample);
-      report.context.browser ??= sample.browser;
-      assert.equal(sample.browser, report.context.browser);
+      recordSample(report.context, sample);
       samples[arm].push(sample);
     }
-    clean();
-    assert.equal(fingerprint(), report.context.fixture);
+    check.verify();
     report.comparison = compare(samples.C1, samples.C2, samples.A, samples.B, a === b);
     await history(report, values.baseline);
     report.status = [report.comparison, ...report.history].some((c) => c.alerts.length)

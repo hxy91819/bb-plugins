@@ -104,7 +104,7 @@ runner="$HOME/code/bb/scripts/run-resource-isolated"
 - 用真实 POST 创建定时发送的合成会话，测到对应新行标题可见且中心命中。临时实例销毁前不会派发模型任务，此路径不包括模型响应。长任务从首次热切换到新行出现后 3 秒，blockingMs 累加每项超过 50 ms 的部分。网络覆盖从首屏开始的全流程，按阶段保留侧栏和侧聊请求及解压正文大小。
 - 每个指标保留三样本中位数、范围和配对差。只有毫秒指标中位数增加同时超过 15%、20 ms 和同指标 A/A 三对绝对差最大值才报「趋势告警」。基线为零时百分比为 null。同 tag 对照只记录差异。缺失指标、样本不足、页面动作未完成、下载或校验失败等标「基础设施失败」并非零退出。趋势本身不阻断发布。
 
-结果追加到 `~/.local/state/bb-perf-trend/<UTC 时间>-<B>.json`。原始数据在 `samples`，当次配对在 `comparison`，跨次比较在 `history`。宿主、Node、Chromium、测量版本、fixture 和两个插件的 Git 对象相同时，自动读取最早成功的长期参考和上次 A 的成功结果（缺少时取最近成功结果）。可用 `--baseline` 指向特定文件替代上次结果。历史文件不会被覆盖，告警或失败不会自动晋升为参考。
+结果追加到 `~/.local/state/bb-perf-trend/<UTC 时间>-<B>.json`。原始数据在 `samples`，当次配对在 `comparison`，跨次比较在 `history`。宿主、Node、Chromium、测量版本、fixture 和两个插件的 Git 对象相同时，自动读取最早成功的长期参考和上次 A 的成功结果（缺少时取最近成功结果）。可用 `--baseline` 指向特定文件替代上次结果。在同一文件系统写完再以硬链接发布，不覆盖旧文件。自动选择时跳过损坏报告并记录在 `skippedHistory`；显式指定损坏文件会失败。告警或失败不会自动晋升为参考。
 
 BB 脚本型 automation 以集合根目录为工作目录，每周日 Asia/Taipei 04:15 运行，超时 15 分钟。下列命令通过用户级 systemd 启动隔离入口，适用于 BB 服务继承了较低调度优先级的宿主。需在 PATH 中提供 Node 24 和 gh。`--weekly` 自动选择最新两版正式 fork 发布，仅在告警时向 [#33](https://github.com/hxy91819/bb/issues/33) 发送固定摘要。基础设施失败由 automation 记录和重试。
 

@@ -144,3 +144,88 @@ test("the fixed comment reports the degraded metric and the matching reference",
   assert(comment.includes("趋势告警 · 对比 " + a + " · visibleMs +31 ms"));
   assert(comment.endsWith("> AGENT GENERATED"));
 });
+
+test("history compares the latest matching A and fixed first success despite interrupted saves", async () => {
+  const { history } = await import("./browser-trend.mjs");
+  const { writeFile } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "trend-history-"));
+  try {
+    const context = { browser: "123", fixture: "abc" };
+    const candidate = { tag: b };
+    const previous = { tag: a };
+    const report = {
+      context,
+      previous,
+      candidate,
+      samples: { C1: aa, C2: aa, A: aa, B: group(150, 150, 150) },
+    };
+    const prior = { status: "ok", context, samples: { B: aa }, candidate };
+    const first = await save(dir, "01", b, prior);
+    await save(dir, "02", a, { ...prior, candidate: previous });
+    const last = await save(dir, "03", a, { ...prior, candidate: previous });
+    const recent = await save(dir, "04", b, prior);
+    await save(dir, "05", a, { ...prior, candidate: previous, status: "趋势告警" });
+    await save(dir, "06", b, { ...prior, context: { browser: "124" } });
+    await save(dir, "07", a, { ...prior, candidate: previous, samples: { B: [] } });
+    const broken = join(dir, "08.json");
+    await writeFile(broken, "{");
+    await history(report, undefined, dir);
+    assert.deepEqual(
+      report.history.map((c) => c.path),
+      [last, first],
+    );
+    assert.deepEqual(
+      report.history.map((c) => c.alerts),
+      [["visibleMs"], []],
+    );
+    assert.equal(report.skippedHistory.length, 2);
+    await history(report, recent, dir);
+    assert.deepEqual(
+      report.history.map((c) => c.path),
+      [recent, first],
+    );
+    await assert.rejects(history(report, broken, dir));
+    report.previous = { tag: "fork-v0.52.0-20261215.1" };
+    await history(report, undefined, dir);
+    assert.deepEqual(
+      report.history.map((c) => c.path),
+      [recent, first],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("dirty inputs, mid-run plugin updates and mixed engines invalidate a run", async () => {
+  const { checkout, recordSample } = await import("./browser-trend.mjs");
+  const { execFileSync } = await import("node:child_process");
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "trend-input-"));
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir });
+    git("init", "-q");
+    git("config", "user.name", "Trend test");
+    git("config", "user.email", "test@example.org");
+    await mkdir(join(dir, "scripts"));
+    const file = join(dir, "scripts/browser-trend.mjs");
+    await writeFile(file, "first");
+    const plugin = join(dir, "plugins/thread-list");
+    await mkdir(plugin, { recursive: true });
+    await writeFile(join(plugin, "app.tsx"), "first");
+    git("add", ".");
+    git("commit", "-qm", "fixture");
+    const check = checkout(dir);
+    await writeFile(file, "changed");
+    assert.throws(() => checkout(dir), /Uncommitted/);
+    await writeFile(file, "first");
+    await writeFile(join(plugin, "app.tsx"), "second");
+    git("commit", "-qam", "change");
+    assert.throws(() => check.verify());
+    const context = {};
+    recordSample(context, { ...sample(10), browser: "123" });
+    assert.throws(() => recordSample(context, { ...sample(10), browser: "124" }));
+    assert.throws(() => recordSample({}, { ...sample(10), browser: null }));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
