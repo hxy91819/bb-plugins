@@ -86,3 +86,29 @@ CI 的 `npm test` 始终检查报告器能否拒绝旧行为和不完整样本�
 JSON 按 `browsers[].rounds[].samples[]` 保存原始样本。固定宿主、引擎版本、数据规模，按 group、scenario 和同组出现次序跨轮比较中位数。elapsedMs 包括自动化等待，load 从导航开始，切换另记触摸到路由变化与内容就绪的时间。同步记录帧间隔、长任务、DOM、焦点、请求数、侧栏请求类型、HTTP 与页面错误，Chromium 另有 CDP 脚本、布局、样式耗时和堆大小。缺失指标为 null，整轮均不可用的指标见 unavailable。计时不作 CI 门槛。两种引擎均为触屏模拟，平台和触点数模拟宽屏 iPad；视口变化与可见性事件无法验证真机软键盘、Safari 页面平移或系统后台冻结。
 
 常规 `npm test` 中的 `thread-list` 测试同时挂载侧栏与常驻移动菜单，检查启用的 SDK 订阅和翻页结果。已有选中切换、侧聊轮询和 `composer-tools` 焦点用例继续单独运行。
+
+### 每周发布包趋势
+
+在上述 Linux x64 环境中用 Node 24.15+、已登录的 GitHub CLI、git、tar 和 sha256sum。在干净的集合检出中运行，先给上个版本 A，再给当前版本 B。入口复用本仓的 0.52 fixture、Playwright 和外置插件，下载两个 fork Release，核对归档文件名、SHA-256、release.json 的 tag 和 GitHub commit。只在独立周期任务或手动复测中运行，不接入提交、CI 或打包门槛。
+
+```sh
+runner="$HOME/code/bb/scripts/run-resource-isolated"
+"$runner" -- npm run --silent benchmark:trend -- fork-v0.52.0-20261215.3 fork-v0.52.0-20261215.4
+"$runner" -- npm run --silent benchmark:trend -- "$A" "$B" --baseline "$report"
+```
+
+每次启动独立 BB 服务、数据库、宿主、Chromium 和空白上下文。内置列表与增强列表共存，选中增强列表，开启分页。视口 1400×890、DPR 2。先做三对 A/A（C1、C2 均用 A），再串行运行 AB、BA、AB。每次先打开 0 → 1 → 0 预热；进程内的重复动作只算一个样本。脚本采集以下指标。
+
+- 静置 10 秒期间不运行采样帧循环，读取渲染主线程 BeginMainThreadFrame 数与 CDP RecalcStyleCount 差值，区间前用一次主动帧验证观察器。
+- 三次往返 1 → 0。T0 为可信点击，T3 为目标最后一条回复中心命中，T4 为聚焦后编辑器收到可信 x 输入并核对实际文本。每次启动各取六次耗时均值。每次回到 0 后强制 V8 完整 GC，取三次 JS 堆已用字节的最小值。
+- 用真实 POST 创建定时发送的合成会话，测到对应新行标题可见且中心命中。临时实例销毁前不会派发模型任务，此路径不包括模型响应。长任务从首次热切换到新行出现后 3 秒，blockingMs 累加每项超过 50 ms 的部分。网络覆盖从首屏开始的全流程，按阶段保留侧栏和侧聊请求及解压正文大小。
+- 每个指标保留三样本中位数、范围和配对差。只有毫秒指标中位数增加同时超过 15%、20 ms 和同指标 A/A 三对绝对差最大值才报「趋势告警」。基线为零时百分比为 null。同 tag 对照只记录差异。缺失指标、样本不足、页面动作未完成、下载或校验失败等标「基础设施失败」并非零退出。趋势本身不阻断发布。
+
+结果追加到 `~/.local/state/bb-perf-trend/<UTC 时间>-<B>.json`。原始数据在 `samples`，当次配对在 `comparison`，跨次比较在 `history`。宿主、Node、Chromium、测量版本、fixture 和两个插件的 Git 对象相同时，自动读取最早成功的长期参考和上次 A 的成功结果（缺少时取最近成功结果）。可用 `--baseline` 指向特定文件替代上次结果。历史文件不会被覆盖，告警或失败不会自动晋升为参考。
+
+BB 脚本型 automation 以集合根目录为工作目录，每周日 Asia/Taipei 04:15 运行，超时 15 分钟。下列命令通过用户级 systemd 启动隔离入口，适用于 BB 服务继承了较低调度优先级的宿主。需在 PATH 中提供 Node 24 和 gh。`--weekly` 自动选择最新两版正式 fork 发布，仅在告警时向 [#33](https://github.com/hxy91819/bb/issues/33) 发送固定摘要。基础设施失败由 automation 记录和重试。
+
+```sh
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+exec systemd-run --user --quiet --wait --pipe --collect --working-directory="$PWD" --setenv=PATH="$PATH" "$HOME/code/bb/scripts/run-resource-isolated" -- node scripts/browser-trend.mjs --weekly
+```

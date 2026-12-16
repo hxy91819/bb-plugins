@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  compare,
+  schedule,
+  save,
+  readBaseline,
+  latestPair,
+  verifyRelease,
+} from "./browser-trend.mjs";
+
+const a = "fork-v0.52.0-20261215.3",
+  b = "fork-v0.52.0-20261215.4";
+const sample = (visibleMs) => ({
+  visibleMs,
+  inputMs: 180,
+  newRowMs: 200,
+  longTasks: 0,
+  blockingMs: 0,
+  idleFrames: 0,
+  idleStyles: 0,
+  sidebarRequests: 2,
+  sidebarBytes: 300,
+  sideChatRequests: 1,
+  sideChatBytes: 2,
+  heapLowBytes: 2000,
+});
+const group = (...values) => values.map(sample);
+const aa = group(100, 100, 100);
+
+test("calibration comes first, then three independently paired launches per arm", () => {
+  assert.deepEqual(schedule.map((k) => k[0]).join(""), "CCCCCCABBAAB");
+  for (const key of ["C1", "C2", "A", "B"])
+    assert.equal(schedule.filter((k) => k === key).length, 3);
+});
+
+test("alert requires all three strict thresholds and excludes same-tag controls", () => {
+  const run = (start, end, noise = 0, control = false) =>
+    compare(
+      aa,
+      group(100 + noise, 100, 100),
+      group(start, start + 1, start - 1),
+      group(end + 5, end, end - 1),
+      control,
+    );
+  assert.deepEqual(run(100, 120).alerts, []);
+  assert.deepEqual(run(200, 230).alerts, []);
+  assert.deepEqual(run(100, 130, 30).alerts, []);
+  assert.deepEqual(run(100, 131, 30, true).alerts, []);
+  const result = run(100, 131, 30);
+  assert.deepEqual(result.alerts, ["visibleMs"]);
+  assert.deepEqual(result.metrics.visibleMs.paired, [36, 30, 31]);
+  assert.deepEqual(result.metrics.visibleMs.B, { median: 131, min: 130, max: 136 });
+  assert.equal(result.metrics.blockingMs.percent, null);
+});
+
+test("incomplete data cannot report a clean comparison", () => {
+  for (const bad of [
+    [],
+    aa.slice(1),
+    group(1, null, 2),
+    group(1, NaN, 2),
+    [...aa.slice(1), { ...sample(1), idleFrames: null }],
+    [{ ...sample(1), sideChatBytes: 0 }, ...aa.slice(1)],
+  ])
+    assert.throws(() => compare(aa, aa, aa, bad, false));
+});
+
+test("prior results are immutable and only comparable under the same measurement conditions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "trend-test-"));
+  try {
+    const context = { browser: "123", fixture: "abc" };
+    const report = { context, status: "ok", candidate: { tag: b }, samples: { B: aa } };
+    const path = await save(dir, "time", b, report);
+    await assert.rejects(save(dir, "time", b, { ...report, status: "failed" }));
+    assert.deepEqual((await readBaseline(path, context)).samples.B, aa);
+    await assert.rejects(readBaseline(path, { ...context, browser: "124" }));
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), report);
+    for (const bad of [
+      { ...report, status: "基础设施失败" },
+      { ...report, samples: { B: group(null, 100, 110) } },
+    ]) {
+      await assert.rejects(readBaseline(await save(dir, bad.status, b, bad), context));
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("weekly selection skips drafts, channels and prereleases, provenance rejects a different source", () => {
+  const release = (tagName) => ({ tagName, isDraft: false, isPrerelease: false });
+  assert.deepEqual(
+    latestPair([
+      release(b),
+      release("fork-desktop-latest"),
+      { ...release(b + "1"), isDraft: true },
+      { ...release(b + "2"), isPrerelease: true },
+      release(a),
+    ]),
+    [a, b],
+  );
+  assert.throws(() => latestPair([release(b)]));
+  const source = "a".repeat(40);
+  assert.throws(() => verifyRelease({ tag: a, source }, b, source));
+  assert.throws(() => verifyRelease({ tag: a, source }, a, "b".repeat(40)));
+});
+
+test("invalid runtime tags fail before download and leave a diagnostic, not a baseline", async () => {
+  const home = await mkdtemp(join(tmpdir(), "trend-home-"));
+  try {
+    const { spawnSync } = await import("node:child_process");
+    const { readdir } = await import("node:fs/promises");
+    const result = spawnSync(process.execPath, ["scripts/browser-trend.mjs", "bad", b], {
+      env: { ...process.env, HOME: home },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    const dir = join(home, ".local/state/bb-perf-trend");
+    const [path] = await readdir(dir);
+    const report = JSON.parse(await readFile(join(dir, path), "utf8"));
+    assert.equal(report.status, "基础设施失败");
+    assert.match(report.error, /bad/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("the fixed comment reports the degraded metric and the matching reference", async () => {
+  const { summary } = await import("./browser-trend.mjs");
+  const report = {
+    tags: [a, b],
+    previous: { tag: a },
+    context: { browser: "123" },
+    collection: "sha",
+    status: "趋势告警",
+    comparison: compare(aa, aa, aa, group(151, 130, 131), false),
+    history: [],
+    replay: "replay",
+  };
+  const comment = summary(report);
+  assert(comment.includes("趋势告警 · 对比 " + a + " · visibleMs +31 ms"));
+  assert(comment.endsWith("> AGENT GENERATED"));
+});
