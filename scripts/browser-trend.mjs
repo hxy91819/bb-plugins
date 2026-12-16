@@ -171,6 +171,7 @@ async function history(report, baseline) {
 
 async function run(report, args) {
   const { values, positionals } = parseArgs({
+    allowPositionals: true,
     args,
     options: { weekly: { type: "boolean" }, baseline: { type: "string" } },
   });

@@ -113,7 +113,7 @@ test("invalid runtime tags fail before download and leave a diagnostic, not a ba
   try {
     const { spawnSync } = await import("node:child_process");
     const { readdir } = await import("node:fs/promises");
-    const result = spawnSync(process.execPath, ["scripts/browser-trend.mjs", "bad", b], {
+    const result = spawnSync(process.execPath, ["scripts/browser-trend.mjs", a, "bad"], {
       env: { ...process.env, HOME: home },
       encoding: "utf8",
     });
