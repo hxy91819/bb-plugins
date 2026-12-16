@@ -215,14 +215,18 @@ test("dirty inputs, mid-run plugin updates and mixed engines invalidate a run", 
     git("add", ".");
     git("commit", "-qm", "fixture");
     const check = checkout(dir);
+    assert.equal(check.collection, git("rev-parse", "HEAD").toString().trim());
+    assert(check.fixture.includes(git("rev-parse", "HEAD:plugins/thread-list").toString().trim()));
     await writeFile(file, "changed");
     assert.throws(() => checkout(dir), /Uncommitted/);
     await writeFile(file, "first");
     await writeFile(join(plugin, "app.tsx"), "second");
     git("commit", "-qam", "change");
     assert.throws(() => check.verify());
+    assert.notEqual(checkout(dir).fixture, check.fixture);
     const context = {};
     recordSample(context, { ...sample(10), browser: "123" });
+    assert.equal(context.browser, "123");
     assert.throws(() => recordSample(context, { ...sample(10), browser: "124" }));
     assert.throws(() => recordSample({}, { ...sample(10), browser: null }));
   } finally {
