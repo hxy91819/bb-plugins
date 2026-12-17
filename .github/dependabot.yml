@@ -8,6 +8,7 @@ updates:
       - /plugins/acp-compat
       - /plugins/machine-gateway
       - /plugins/remote-bridge
+      - /plugins/todo
       - /tools/agy-launch
     schedule:
       interval: weekly
