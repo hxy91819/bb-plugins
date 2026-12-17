@@ -10,7 +10,6 @@ A **BB-specific frontend plugin** that displays recognizable icons for ACP provi
 | `acp-devin` | Enlarged official Devin symbol on a theme-aware square tile |
 | `acp-codexl` | OpenAI mark, white on gray to distinguish native Codex |
 | `acp-kiro` | Kiro mark |
-| `acp-agy` | Antigravity mark |
 | `acp-copilot` | GitHub Copilot mark |
 | `acp-codebuddy` | CodeBuddy cat mark |
 | `acp-dsh` | DeepSeek whale mark |
@@ -127,4 +126,4 @@ For an installed local checkout, rebuild and run `bb plugin reload acp-profile-i
 
 ## Attribution
 
-Plugin code is MIT licensed. The Kiro, Antigravity, GitHub Copilot, and DeepSeek paths are adapted from [LobeHub lobe-icons](https://github.com/lobehub/lobe-icons) under its MIT license; the CodeBuddy cat path is adapted from the locally installed `@tencent-ai/codebuddy-code/dist/web-ui/pwa-icon.svg`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The CodexL mark comes from BB's Codex provider icon. Brand marks belong to their respective owners. This is an independent plugin, not an official product of those brands.
+Plugin code is MIT licensed. The Kiro, GitHub Copilot, and DeepSeek paths are adapted from [LobeHub lobe-icons](https://github.com/lobehub/lobe-icons) under its MIT license; the CodeBuddy cat path is adapted from the locally installed `@tencent-ai/codebuddy-code/dist/web-ui/pwa-icon.svg`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The CodexL mark comes from BB's Codex provider icon. Brand marks belong to their respective owners. This is an independent plugin, not an official product of those brands.
