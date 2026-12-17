@@ -246,15 +246,8 @@ try {
     (await cli(["settings", "ui", "get", "sidebar.threadListProvider"])).value,
     "thread-list-extras/thread-list",
   );
-  await run(node, [join(root, "scripts/migrate-native.mjs"), "acp"]);
-  assert.equal(
-    (await cli(["plugin", "list"])).plugins.find(
-      (plugin) => plugin.id === "acp-extensions",
-    ).status,
-    "running",
-  );
   console.log(
-    "PASS: five standalone packages install; path and managed Git migration preserve plugin IDs, enabled state, configuration and saved bookmark data; independent sidebar CLI and ACP registration run.",
+    "PASS: standalone packages install; path and managed Git migration preserve plugin IDs, enabled state, configuration and saved bookmark data; independent sidebar CLI runs.",
   );
 } catch (error) {
   process.exitCode = 1;

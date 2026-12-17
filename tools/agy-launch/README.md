@@ -1,6 +1,6 @@
 # AGY launch helper
 
-BB 的 AGY 模型目录预热入口由集合维护；适配器实现继续来自 [antigravity-acp 个人 fork](https://github.com/hxy91819/antigravity-acp)，依赖锁定到已验收的完整 Git commit，保留同轮 steer 与 hook 支持。此目录不注册插件或 provider，因此不加入 `.bb/plugins.json`；注册仍由 `acp-extensions.customAgents` 负责。CodeBuddy 使用集合的 `plugins/acp-compat`。
+BB 的 AGY 模型目录预热入口由集合维护；适配器实现继续来自 [antigravity-acp 个人 fork](https://github.com/hxy91819/antigravity-acp)，依赖锁定到已验收的完整 Git commit，保留同轮 steer 与 hook 支持。此目录不注册插件或 provider，因此不加入 `.bb/plugins.json`；注册由 BB 内置 `provider-acp` 的 `customAgents` 负责。CodeBuddy 使用集合的 `plugins/acp-compat`。
 
 历史分叉需要 AGY 1.5.28 或更高版本。新注册时省略 fork 设置以自动探测能力。
 

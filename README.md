@@ -9,7 +9,6 @@ BB 插件集合：团队身份、会话书签、ACP 图标，以及从个人 BB 
 | `bookmarks`         | `bookmarks`          | 会话文字书签与原消息定位                          |
 | `acp-profile-icons` | `acp-profile-icons`  | ACP provider 的本地图标                           |
 | `thread-list`       | `thread-list-extras` | 日期分组、项目标签、父会话独立未读提示及完整侧栏      |
-| `acp`               | `acp-extensions`     | 自定义 ACP agent、能力探测、历史 fork 与 DSH 原生 Auto review |
 | `acp-compat`        | `acp-compat`         | 插件托管的 ACP 协议适配与原生 steer，复用现有 provider |
 | `machine-gateway`   | `machine-gateway`    | 自托管 HTTPS 机器入口、独立凭据与撤销            |
 | `composer-tools`    | `composer-tools`     | 移动端逐段删除引用与当前草稿清空                  |
@@ -29,7 +28,7 @@ bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin t
 bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin acp-profile-icons
 ```
 
-`thread-list` 与 `acp` 使用独立 ID，不能与同职能内置插件同时作为生效提供者。迁移步骤与已验证状态见 [迁移说明](docs/migration.md)。请勿通过卸载有数据的插件来试探安装路径。
+`thread-list` 使用独立 ID，不能与同职能内置插件同时作为生效提供者。迁移步骤与已验证状态见 [迁移说明](docs/migration.md)。请勿通过卸载有数据的插件来试探安装路径。原 `acp` (`acp-extensions`) 已并回 BB 主干内置 `provider-acp`，由 BB 启动自动接管配置。
 
 ## 开发与验证
 

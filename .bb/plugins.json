@@ -8,10 +8,6 @@
       "source": "./plugins/thread-list"
     },
     {
-      "name": "acp",
-      "source": "./plugins/provider-acp"
-    },
-    {
       "name": "acp-compat",
       "source": "./plugins/acp-compat"
     },
