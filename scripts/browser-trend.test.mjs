@@ -202,7 +202,11 @@ test("dirty inputs, mid-run dependency updates and mixed engines invalidate a ru
   const { mkdir, writeFile } = await import("node:fs/promises");
   const dir = await mkdtemp(join(tmpdir(), "trend-input-"));
   try {
-    const git = (...args) => execFileSync("git", args, { cwd: dir });
+    const cleanEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+    );
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: dir, env: cleanEnv });
     git("init", "-q");
     git("config", "user.name", "Trend test");
     git("config", "user.email", "test@example.org");

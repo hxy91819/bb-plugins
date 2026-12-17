@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import data from "@mdn/browser-compat-data" with { type: "json" };
-import { relative } from "node:path";
+import { createRequire } from "node:module";
+import { join, relative } from "node:path";
 import baseline from "./baseline.json" with { type: "json" };
+
+const require = createRequire(
+  process.env.SAFARI_LINT_NODE_MODULES
+    ? join(process.env.SAFARI_LINT_NODE_MODULES, "_")
+    : import.meta.url,
+);
+const data = require("@mdn/browser-compat-data");
 
 function unsupported(feature) {
   const support = feature?.__compat?.support.safari;

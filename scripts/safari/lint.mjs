@@ -1,9 +1,43 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import ts from "typescript";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
 import baseline from "./baseline.json" with { type: "json" };
+
+function hasLintDeps(nodeModulesDir) {
+  return (
+    existsSync(join(nodeModulesDir, "typescript")) &&
+    existsSync(join(nodeModulesDir, "@mdn/browser-compat-data")) &&
+    existsSync(join(nodeModulesDir, ".bin/oxlint"))
+  );
+}
+
+function resolveNodeModules(scriptDir) {
+  const repoRoot = resolve(scriptDir, "../..");
+  const local = join(repoRoot, "node_modules");
+  if (hasLintDeps(local)) return local;
+  const gitCommon = spawnSync("git", ["rev-parse", "--git-common-dir"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  const commonDir = gitCommon.status === 0 ? gitCommon.stdout.trim() : "";
+  if (commonDir) {
+    const commonRoot = dirname(resolve(repoRoot, commonDir));
+    const fallback = join(commonRoot, "node_modules");
+    if (hasLintDeps(fallback)) return fallback;
+  }
+  console.error(
+    `Safari lint dependencies (typescript, oxlint, @mdn/browser-compat-data) were not found in ${local}` +
+      (commonDir ? ` or the main repository worktree.` : `.`) +
+      ` Run "npm ci --ignore-scripts" in the repository root or worktree.`,
+  );
+  process.exit(1);
+}
+
+const dir = import.meta.dirname;
+const nodeModulesDir = resolveNodeModules(dir);
+const ts = createRequire(join(nodeModulesDir, "_"))("typescript");
 
 const roots = [];
 const paths = { "@/*": ["apps/app/src/*"] };
@@ -110,11 +144,13 @@ for (const file of sources) {
 const files = [...sources];
 console.log("Checking", files.length, "browser sources");
 if (!files.length) throw Error("No browser sources found");
-const dir = import.meta.dirname;
 const result = spawnSync(
-  join(dir, "../../node_modules/.bin/oxlint"),
+  join(nodeModulesDir, ".bin/oxlint"),
   ["-c", join(dir, "oxlint.json"), ...files],
-  { stdio: "inherit" },
+  {
+    stdio: "inherit",
+    env: { ...process.env, SAFARI_LINT_NODE_MODULES: nodeModulesDir },
+  },
 );
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

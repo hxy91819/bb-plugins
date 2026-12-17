@@ -1,6 +1,14 @@
 # Third-party plugins for bb
 
-[The collection manifest](.bb/plugins.json) lists the plugins available from this repository. Each plugin owns its dependencies, settings and storage. See the [bb feature index](https://github.com/invclaw/bb/blob/main/docs/feature-index.md) for features shipped with bb.
+[The collection manifest](.bb/plugins.json) lists the active third-party plugins maintained in this repository. Each plugin owns its dependencies, settings and storage. See the [bb feature index](https://github.com/invclaw/bb/blob/main/docs/feature-index.md) and [`plugin-succession.json`](https://github.com/invclaw/bb/blob/main/apps/server/src/services/plugins/plugin-succession.json) for features shipped natively by `invclaw/bb`.
+
+## Ownership & retirement status
+
+| Plugin / predecessor | Status | Canonical location |
+|---|---|---|
+| `acp-compat`, `acp-profile-icons`, `machine-gateway`, `remote-bridge`, `team` | Active third-party plugins | `./plugins/*` (listed in [`.bb/plugins.json`](.bb/plugins.json)) |
+| `thread-search`, `composer-tools`, `todo`, `bookmarks`, `thread-list` (`thread-list-extras`) | Retired — absorbed into `invclaw/bb` built-ins (`plugin-succession.json`); directories removed here | `invclaw/bb` |
+| `acp-extensions` (`provider-acp`), `file-download` | Retired — absorbed into `invclaw/bb` built-ins; directories removed here | `invclaw/bb` |
 
 ## Install
 

@@ -307,14 +307,20 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
     try {
       const deadline = Date.now() + 4000;
       let lines: string[] = [];
+      let cursorValue = "";
       while (Date.now() < deadline) {
         try {
           const content = await readFile(hookLog, "utf8");
           lines = content.trim().split("\n").filter(Boolean);
-          if (lines.length >= 2) break;
         } catch {
           // Wait for file creation
         }
+        try {
+          cursorValue = (await readFile(watchCursor, "utf8")).trim();
+        } catch {
+          // Wait for cursor persistence after on-event-cmd succeeds
+        }
+        if (lines.length >= 2 && cursorValue === "2") break;
         await new Promise((resolve) => setTimeout(resolve, 40));
       }
       assert.equal(lines.length, 2, `Expected 2 hook events, got: ${lines}`);
@@ -324,9 +330,87 @@ test("bb-remote.py handles REST commands, binary upload/download sha256, cursor 
       assert.equal(first.type, "thread.idle");
       assert.equal(second.cursor, "2");
       assert.equal(second.type, "interaction.pending");
-      assert.equal((await readFile(watchCursor, "utf8")).trim(), "2");
+      assert.equal(cursorValue, "2");
       assert.equal(sawWatchOnlyOwned, true);
       assert.ok(seenLastEventIds.includes("1"), `Seen Last-Event-IDs: ${seenLastEventIds}`);
+    } finally {
+      watcher.kill("SIGTERM");
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("bb-remote.py watch does not advance cursor file when --on-event-cmd fails", async () => {
+  const workDir = await mkdtemp(join(tmpdir(), "bb-remote-cursor-fail-test-"));
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${TEST_TOKEN}`) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
+    if (req.url?.startsWith("/v1/events/stream")) {
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+      });
+      res.write(`event: connected\ndata: {"ok":true}\n\n`);
+      const ev = {
+        cursor: 5,
+        type: "thread.idle",
+        threadId: "thr_fail",
+        summary: "[thread.idle] Hook failure keeps cursor unchanged",
+        payload: {},
+      };
+      res.write(`id: 5\nevent: thread.idle\ndata: ${JSON.stringify(ev)}\n\n`);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const env = {
+    BB_REMOTE_URL: `http://127.0.0.1:${port}`,
+    BB_REMOTE_TOKEN: TEST_TOKEN,
+  };
+
+  try {
+    const watchCursor = join(workDir, "watch.cursor");
+    const markerFile = join(workDir, "hook-ran.txt");
+    await writeFile(watchCursor, "1\n");
+    const onEventCmd = `python3 -c 'import sys; open(sys.argv[1],"w").write("failed"); sys.exit(1)' ${JSON.stringify(markerFile)}`;
+    const watcher = spawn(
+      "python3",
+      [
+        CLI_PATH,
+        "watch",
+        "--cursor-file",
+        watchCursor,
+        "--reconnect-delay",
+        "5",
+        "--on-event-cmd",
+        onEventCmd,
+      ],
+      { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stderr = "";
+    watcher.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+
+    try {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        if (stderr.includes("on-event-cmd exited with code 1")) break;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      assert.match(stderr, /on-event-cmd exited with code 1/);
+      assert.equal(await readFile(markerFile, "utf8"), "failed");
+      assert.equal((await readFile(watchCursor, "utf8")).trim(), "1");
     } finally {
       watcher.kill("SIGTERM");
     }
