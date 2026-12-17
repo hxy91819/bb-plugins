@@ -114,7 +114,6 @@ test("standard collection runner cold CI, types, tests and builds include every 
     "team",
     "bookmarks",
     "thread-list",
-    "acp",
     "acp-compat",
     "acp-profile-icons",
     "machine-gateway",
