@@ -30,7 +30,7 @@
     "cron-parser": "^5.5.0",
     "hono": "^4.13.16",
     "tsx": "^4.20.0",
-    "typescript": "^5.7.0"
+    "typescript": "^7.0.2"
   },
   "scripts": {
     "build": "bb plugin build .",
