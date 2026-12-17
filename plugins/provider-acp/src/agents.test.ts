@@ -168,8 +168,8 @@ describe("parseCustomAcpAgents", () => {
   it.each([
     ["an absolute skill root", { nativeSkillRoots: { user: ["/etc/skills"] } }],
     [
-      "a level outside bb's ladder",
-      { reasoningCli: { flag: "-e", supportedLevels: ["turbo"] } },
+      "an empty level id",
+      { reasoningCli: { flag: "-e", supportedLevels: [""] } },
     ],
     [
       "a default level it does not support",
