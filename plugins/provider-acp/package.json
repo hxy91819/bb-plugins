@@ -74,7 +74,7 @@
     "oxlint": "^1.79.0"
   },
   "dependencies": {
-    "@get-bb/plugin-sdk": "https://github.com/hxy91819/bb/releases/download/fork-v0.46.0-20261016.6/bb-plugin-sdk-fork-v0.46.0-20261016.6.tgz",
+    "@get-bb/plugin-sdk": "https://github.com/invclaw/bb/releases/download/fork-v0.52.0-20261217.1/bb-plugin-sdk-fork-v0.52.0-20261217.1.tgz",
     "@hxy91819/dsh-plugins": "https://codeload.github.com/hxy91819/dsh-plugins/tar.gz/6fc5a71651a2f79cf2ba209f30009b0bdb225ceb",
     "smol-toml": "^1.7.1",
     "yaml": "^2.9.0",
