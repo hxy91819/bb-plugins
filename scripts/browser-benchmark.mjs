@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { withFixture } from "./browser-fixture.mjs";
 
 const require = createRequire(
-  new URL("../plugins/composer-tools/package.json", import.meta.url),
+  new URL("../plugins/team/package.json", import.meta.url),
 );
 const { chromium, webkit } = require("playwright-core");
 const [runtime, engine = "both", repeat = "1"] = process.argv.slice(2);

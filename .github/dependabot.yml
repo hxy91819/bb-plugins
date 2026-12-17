@@ -4,10 +4,10 @@ updates:
     directories:
       - /
       - /plugins/team
-      - /plugins/bookmarks
       - /plugins/acp-profile-icons
-      - /plugins/thread-list
-      - /plugins/provider-acp
+      - /plugins/acp-compat
+      - /plugins/machine-gateway
+      - /plugins/remote-bridge
       - /tools/agy-launch
     schedule:
       interval: weekly

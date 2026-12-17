@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chromium } from "../plugins/composer-tools/node_modules/playwright-core/index.mjs";
+import { chromium } from "../plugins/team/node_modules/playwright-core/index.mjs";
 import { withFixture } from "./browser-fixture.mjs";
 
 function instrument() {
@@ -261,6 +261,5 @@ export async function measure(runtime) {
         await browser.close();
       }
     },
-    { builtin: true },
   );
 }

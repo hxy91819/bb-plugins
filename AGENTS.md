@@ -6,9 +6,7 @@ Use public `@get-bb/plugin-sdk` contracts pinned in that plugin's manifest. Keep
 
 Run checks for the changed plugin and the affected combined workflow through the host's resource isolation runner. Root scripts serialize packages. Use `docs/migration.md` before changing an installed plugin's source; credentials and user databases stay outside Git.
 
-Keep imported license notices and the original source evidence in `migration-origins.json`. Source and configuration live here; active BB core patches remain in the BB repository's `.fork/branches`.
-
-新增功能或改变维护边界、插件 ID、仓库位置时，同步 BB 的[功能维护与插件更新索引](https://github.com/hxy91819/bb/blob/fork-tooling/docs/feature-index.md)。普通版本变化从远端与实际安装源读取，不在索引复制版本清单。
+Keep imported license notices and the original source evidence in `migration-origins.json`. Maintain third-party plugins here. For changes to ownership, plugin IDs or repository locations, update the [bb feature index](https://github.com/invclaw/bb/blob/main/docs/feature-index.md). Keep official implementations in invclaw/bb. Consult the installed source for its version.
 
 ## 交付收尾
 

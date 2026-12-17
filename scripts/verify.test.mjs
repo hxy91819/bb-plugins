@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
   writeFile,
   cp,
@@ -98,33 +99,13 @@ async function fixture(run) {
 }
 
 test("standard collection runner cold CI, types, tests and builds include every member on the pinned runtime", async () => {
-  const downloadManifest = JSON.parse(
-    await readFile(new URL("plugins/file-download/package.json", root), "utf8"),
+  const directories = await readdir(new URL("plugins/", root), { withFileTypes: true });
+  const sources = collection.plugins.map((plugin) => plugin.source).sort();
+  assert.deepEqual(
+    sources,
+    directories.filter((entry) => entry.isDirectory()).map((entry) => `./plugins/${entry.name}`).sort(),
+    "every plugin directory must be distributed exactly once",
   );
-  assert.ok(
-    downloadManifest.devDependencies["@get-bb/plugin-sdk"].startsWith(
-      `${supply.baseUrl}/`,
-    ),
-    "collection runtime must match the download plugin SDK release",
-  );
-  assert.ok(
-    collection.plugins.some((plugin) => plugin.name === "file-download"),
-  );
-  for (const name of [
-    "team",
-    "bookmarks",
-    "thread-list",
-    "acp-compat",
-    "acp-profile-icons",
-    "machine-gateway",
-    "composer-tools",
-    "thread-search",
-    "todo",
-  ])
-    assert.ok(
-      collection.plugins.some((plugin) => plugin.name === name),
-      `${name} must remain in the collection`,
-    );
   await fixture(async ({ directory, invoke }) => {
     for (const task of ["ci", "typecheck", "test", "build"]) {
       const { result, rows } = await invoke(task);

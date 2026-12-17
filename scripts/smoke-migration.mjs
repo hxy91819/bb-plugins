@@ -152,103 +152,26 @@ try {
     await cli(["plugin", "install", `path:${old}`, "--yes"]);
   }
   await cli(["plugin", "disable", "team"]);
-  await cli([
-    "plugin",
-    "install",
-    "https://github.com/hxy91819/bb-plugin-bookmarks@9f7b9d1ed61119416ee273f30aef6f0eed141306",
-    "--yes",
-  ]);
-  await cli(["plugin", "config", "bookmarks", "set", "language", "zh-CN"]);
-  const projectPath = join(directory, "project");
-  await mkdir(projectPath);
-  const project = await request("/api/v1/projects", {
-    name: "Collection migration",
-    source: {
-      type: "local_path",
-      hostId: enrollment.hostId,
-      path: projectPath,
-    },
-  });
-  const created = await request("/api/v1/threads", {
-    projectId: project.id,
-    origin: "app",
-    providerId: "codex",
-    model: "gpt-5.4",
-    environment: { type: "project-default" },
-    input: [{ type: "text", text: "Scheduled migration fixture" }],
-    sendAt: Date.now() + 3_600_000,
-  });
-  const saved = await request("/api/v1/plugins/bookmarks/rpc/add", {
-    threadId: created.id,
-    messageSeq: 1,
-    text: "Migration must retain this saved text",
-  });
-  assert.equal(saved.ok, true);
-  const sourceBefore = await cli(["plugin", "source", "bookmarks"]);
-  const manifestPath = join(root, "plugins/bookmarks/package.json");
-  await rename(manifestPath, `${manifestPath}.smoke-disabled`);
+  const script = join(root, "scripts/migrate-installed.mjs");
+  const icon = "acp-profile-icons";
+  const old = await cli(["plugin", "source", icon]);
+  const manifest = join(root, "plugins", icon, "package.json");
+  await rename(manifest, `${manifest}.smoke-disabled`);
   try {
-    await assert.rejects(
-      run(node, [join(root, "scripts/migrate-installed.mjs"), "bookmarks"]),
-    );
+    await assert.rejects(run(node, [script, icon]));
   } finally {
-    await rename(`${manifestPath}.smoke-disabled`, manifestPath);
+    await rename(`${manifest}.smoke-disabled`, manifest);
   }
-  assert.equal(
-    (await cli(["plugin", "source", "bookmarks"])).requested,
-    sourceBefore.requested,
-  );
-  assert.equal(
-    (await cli(["bookmarks", "list"])).bookmarks[0].id,
-    saved.result.id,
-  );
-  assert.equal(
-    (await cli(["plugin", "config", "bookmarks"])).values.language,
-    "zh-CN",
-  );
-  await run(node, [
-    join(root, "scripts/migrate-installed.mjs"),
-    "team",
-    "bookmarks",
-    "acp-profile-icons",
-  ]);
+  assert.equal((await cli(["plugin", "source", icon])).requested, old.requested);
+  await run(node, [script, "team", icon]);
   const installed = (await cli(["plugin", "list"])).plugins;
   assert.equal(installed.find((plugin) => plugin.id === "team").enabled, false);
-  assert.equal(
-    installed.find((plugin) => plugin.id === "acp-profile-icons").status,
-    "running",
-  );
-  const bookmarks = await cli(["bookmarks", "list"]);
-  assert.equal(bookmarks.total, 1);
-  assert.equal(bookmarks.bookmarks[0].id, saved.result.id);
-  assert.equal(
-    bookmarks.bookmarks[0].text,
-    "Migration must retain this saved text",
-  );
-  const bookmarkSettings = await cli(["plugin", "config", "bookmarks"]);
-  assert.deepEqual(bookmarkSettings.schema, {});
-  assert.deepEqual(bookmarkSettings.values, {});
-  // The pinned 0.47 native list exposes unread grouping; dateGrouping is now
-  // owned by the collection plugin. Preserve an actual native preference and
-  // verify the destination's mutually exclusive date grouping as well.
-  await cli(["thread-list", "prefs", "set", "groupByReadStatus", "true"]);
-  await run(node, [join(root, "scripts/migrate-native.mjs"), "thread-list"]);
-  assert.equal(
-    (await cli(["thread-list-extras", "prefs", "get", "groupByReadStatus"]))
-      .value,
-    true,
-  );
-  assert.equal(
-    (await cli(["thread-list-extras", "prefs", "get", "dateGrouping"])).value,
-    false,
-  );
-  assert.equal(
-    (await cli(["settings", "ui", "get", "sidebar.threadListProvider"])).value,
-    "thread-list-extras/thread-list",
-  );
-  console.log(
-    "PASS: standalone packages install; path and managed Git migration preserve plugin IDs, enabled state, configuration and saved bookmark data; independent sidebar CLI runs.",
-  );
+  assert.equal(installed.find((plugin) => plugin.id === icon).status, "running");
+  for (const name of ["team", icon]) {
+    const source = await cli(["plugin", "source", name]);
+    assert.equal(source.requested, `path:${join(root, "plugins", name)}`);
+  }
+  console.log("PASS: failed source change rolls back, both path migrations preserve activation state.");
 } catch (error) {
   process.exitCode = 1;
   throw error;

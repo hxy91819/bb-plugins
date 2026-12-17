@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -92,11 +92,7 @@ function seed(data, projectId, hostId, path) {
 export async function withFixture(
   runtimeDir,
   measure,
-  {
-    provider = "thread-list-extras/thread-list",
-    builtin = false,
-    pagination = true,
-  } = {},
+  { pagination = true } = {},
 ) {
   const runtime = resolve(runtimeDir);
   const { version, tag, source } = JSON.parse(
@@ -188,23 +184,9 @@ export async function withFixture(
         (h) => h.id === hostId && h.status === "connected",
       ),
     );
-    for (const name of ["thread-list", "composer-tools"]) {
-      const from = resolve(import.meta.dirname, "../plugins", name);
-      const to = join(directory, name);
-      await cp(from, to, {
-        recursive: true,
-        filter: (path) =>
-          ![join(from, "node_modules"), join(from, "dist")].includes(path),
-      });
-      await symlink(join(from, "node_modules"), join(to, "node_modules"));
-      await cli("plugin", "install", "path:" + to, "--yes");
-    }
     const plugins = (await cli("plugin", "list")).plugins;
     const threadList = plugins.find((p) => p.id === "thread-list");
-    assert(threadList, "Missing built-in thread-list");
-    if (threadList.enabled !== builtin)
-      await cli("plugin", builtin ? "enable" : "disable", "thread-list");
-    await cli("settings", "ui", "set", "sidebar.threadListProvider", provider);
+    assert.equal(threadList?.status, "running", "Expected the bundled sidebar");
     await cli(
       "settings",
       "experiment",

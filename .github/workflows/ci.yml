@@ -3,10 +3,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      sidebar_runtime:
-        description: BB 0.52 fork release tag for the sidebar regression
-        type: string
 permissions:
   contents: read
 jobs:
@@ -42,23 +38,9 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/runtime-toolchain.mjs npm run typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        name: Install provider profile browser test engines
-        working-directory: plugins/acp-profile-icons
+        name: Install browser test engines
+        working-directory: plugins/team
         run: npx playwright install --with-deps chromium webkit
-      - name: Check sidebar coexistence on the selected release
-        if: inputs.sidebar_runtime || vars.BB_SIDEBAR_RUNTIME_TAG
-        env:
-          TAG: ${{ inputs.sidebar_runtime || vars.BB_SIDEBAR_RUNTIME_TAG }}
-        run: |
-          [[ "$TAG" =~ ^fork-v0\.52\.[0-9]+-[0-9]+\.[0-9]+$ ]]
-          archive="bb-$TAG-linux-x64.tar.gz"
-          url="https://github.com/hxy91819/bb/releases/download/$TAG/$archive"
-          runtime="$RUNNER_TEMP/sidebar-runtime"
-          mkdir "$runtime"
-          curl -fsSL --retry 3 "$url" -o "$runtime/$archive"
-          curl -fsSL --retry 3 "$url.sha256" -o "$runtime/$archive.sha256"
-          (cd "$runtime" && sha256sum --check "$archive.sha256" && tar xzf "$archive" --strip-components=1)
-          npm run --silent check:sidebar -- "$runtime"
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/runtime-toolchain.mjs npm test
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
