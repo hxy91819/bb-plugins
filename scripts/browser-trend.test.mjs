@@ -196,7 +196,7 @@ test("history compares the latest matching A and fixed first success despite int
   }
 });
 
-test("dirty inputs, mid-run plugin updates and mixed engines invalidate a run", async () => {
+test("dirty inputs, mid-run dependency updates and mixed engines invalidate a run", async () => {
   const { checkout, recordSample } = await import("./browser-trend.mjs");
   const { execFileSync } = await import("node:child_process");
   const { mkdir, writeFile } = await import("node:fs/promises");
@@ -209,18 +209,18 @@ test("dirty inputs, mid-run plugin updates and mixed engines invalidate a run", 
     await mkdir(join(dir, "scripts"));
     const file = join(dir, "scripts/browser-trend.mjs");
     await writeFile(file, "first");
-    const plugin = join(dir, "plugins/thread-list");
+    const plugin = join(dir, "plugins/team");
     await mkdir(plugin, { recursive: true });
-    await writeFile(join(plugin, "app.tsx"), "first");
+    await writeFile(join(plugin, "package-lock.json"), "first");
     git("add", ".");
     git("commit", "-qm", "fixture");
     const check = checkout(dir);
     assert.equal(check.collection, git("rev-parse", "HEAD").toString().trim());
-    assert(check.fixture.includes(git("rev-parse", "HEAD:plugins/thread-list").toString().trim()));
+    assert(check.fixture.includes(git("rev-parse", "HEAD:plugins/team/package-lock.json").toString().trim()));
     await writeFile(file, "changed");
     assert.throws(() => checkout(dir), /Uncommitted/);
     await writeFile(file, "first");
-    await writeFile(join(plugin, "app.tsx"), "second");
+    await writeFile(join(plugin, "package-lock.json"), "second");
     git("commit", "-qam", "change");
     assert.throws(() => check.verify());
     assert.notEqual(checkout(dir).fixture, check.fixture);

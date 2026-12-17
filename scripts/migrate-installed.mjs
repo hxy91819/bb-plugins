@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const names = process.argv.slice(2);
-const supported = new Set(["team", "bookmarks", "acp-profile-icons"]);
+const supported = new Set(["team", "acp-profile-icons"]);
 if (names.length === 0 || names.some((name) => !supported.has(name)))
   throw new Error(
-    "Usage: node scripts/migrate-installed.mjs team bookmarks acp-profile-icons",
+    "Usage: node scripts/migrate-installed.mjs team acp-profile-icons",
   );
 function cli(args) {
   try {
@@ -62,10 +62,6 @@ for (const name of names) {
     mode: 0o600,
   });
   const destination = join(root, "plugins", name);
-  const before =
-    name === "bookmarks" && previous.enabled
-      ? cli(["bookmarks", "list", "--limit", "1", "--json"])
-      : null;
   let changed = false;
   try {
     if (!directMove) {
@@ -85,20 +81,8 @@ for (const name of names) {
       !["running", "disabled", "needs-configuration"].includes(current.status)
     )
       throw new Error(`Plugin ${name} did not activate`);
-    if (!directMove) {
-      const values = { ...config.values };
-      if (name === "bookmarks") delete values.language;
-      restoreSettings(name, values);
-    }
+    if (!directMove) restoreSettings(name, config.values);
     if (!previous.enabled) cli(["plugin", "disable", name, "--json"]);
-    if (before) {
-      const after = cli(["bookmarks", "list", "--limit", "1", "--json"]);
-      if (
-        before.total !== after.total ||
-        before.bookmarks[0]?.id !== after.bookmarks[0]?.id
-      )
-        throw new Error("Bookmark data changed during source migration");
-    }
     const finalSource = cli(["plugin", "source", name, "--json"]);
     if (finalSource.requested !== `path:${destination}`)
       throw new Error(`Plugin ${name} did not move to the collection`);

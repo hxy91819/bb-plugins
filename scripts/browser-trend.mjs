@@ -5,7 +5,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
-const repo = "hxy91819/bb";
+const repo = "invclaw/bb";
 const tagPattern = /^fork-v\d+\.\d+\.\d+-\d{8}\.\d+$/;
 const directory = join(homedir(), ".local/state/bb-perf-trend");
 const metrics = [
@@ -187,8 +187,7 @@ export async function history(report, baseline, dir = directory) {
 export function checkout(root) {
   const git = (...args) => command("git", "-C", root, ...args);
   const inputs = [
-    "plugins/thread-list",
-    "plugins/composer-tools",
+    "plugins/team/package-lock.json",
     "scripts/browser-fixture.mjs",
     "scripts/browser-trend-measure.mjs",
   ];

@@ -4,14 +4,6 @@
   "name": "bb-plugins",
   "plugins": [
     {
-      "name": "thread-list",
-      "source": "./plugins/thread-list"
-    },
-    {
-      "name": "acp",
-      "source": "./plugins/provider-acp"
-    },
-    {
       "name": "acp-compat",
       "source": "./plugins/acp-compat"
     },
@@ -20,32 +12,12 @@
       "source": "./plugins/team"
     },
     {
-      "name": "bookmarks",
-      "source": "./plugins/bookmarks"
-    },
-    {
       "name": "acp-profile-icons",
       "source": "./plugins/acp-profile-icons"
     },
     {
       "name": "machine-gateway",
       "source": "./plugins/machine-gateway"
-    },
-    {
-      "name": "composer-tools",
-      "source": "./plugins/composer-tools"
-    },
-    {
-      "name": "thread-search",
-      "source": "./plugins/thread-search"
-    },
-    {
-      "name": "file-download",
-      "source": "./plugins/file-download"
-    },
-    {
-      "name": "todo",
-      "source": "./plugins/todo"
     },
     {
       "name": "remote-bridge",

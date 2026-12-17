@@ -21,8 +21,8 @@ new execution host.
 
 Use the returned `command`, `args`, and other launch fields in the existing
 agent's configuration. Preserve its provider ID and all unrelated agents and
-fields. For the ACP Extensions plugin the setting is `customAgents`, configured
-with `bb plugin config acp-extensions set customAgents '<JSON array>'`.
+fields. For the built-in ACP provider plugin the setting is `customAgents`, configured
+with `bb plugin config provider-acp set customAgents '<JSON array>'`.
 The launch helper does not change those settings itself. The original direct
 agent command should be the downstream executable; remove a replaced legacy
 compatibility wrapper from the launch rather than nesting wrappers.

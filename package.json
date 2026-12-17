@@ -13,10 +13,9 @@
     "lint": "npm run lint:safari && node scripts/verify.mjs lint",
     "lint:safari": "node scripts/safari/test.mjs && node scripts/safari/lint.mjs",
     "test:migration": "node scripts/smoke-migration.mjs",
-    "test:runner": "node --test scripts/verify.test.mjs scripts/sidebar-coexistence.test.mjs scripts/browser-trend.test.mjs",
+    "test:runner": "node --test scripts/verify.test.mjs scripts/browser-trend.test.mjs",
     "benchmark:browser": "node scripts/browser-benchmark.mjs",
-    "benchmark:trend": "node scripts/browser-trend.mjs",
-    "check:sidebar": "node scripts/sidebar-coexistence.mjs"
+    "benchmark:trend": "node scripts/browser-trend.mjs"
   },
   "engines": {
     "node": ">=24"
