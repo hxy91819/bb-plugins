@@ -8,7 +8,7 @@ ACP plugin changes are required.
 ## Install and prepare a launch
 
 ```sh
-bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin acp-compat
+bb plugin install git:https://github.com/invclaw/bb-plugins.git@main --plugin acp-compat
 bb machine list --json
 bb acp-compat launch --host <host-id> --adapter codebuddy --launch '{"displayName":"CodeBuddy","command":"codebuddy","args":["--acp"],"env":{}}' --json
 ```

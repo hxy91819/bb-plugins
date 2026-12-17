@@ -8,12 +8,12 @@
   "author": "hxy91819",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hxy91819/bb-plugins.git",
+    "url": "git+https://github.com/invclaw/bb-plugins.git",
     "directory": "plugins/acp-profile-icons"
   },
-  "homepage": "https://github.com/hxy91819/bb-plugins/tree/main/plugins/acp-profile-icons",
+  "homepage": "https://github.com/invclaw/bb-plugins/tree/main/plugins/acp-profile-icons",
   "bugs": {
-    "url": "https://github.com/hxy91819/bb-plugins/issues"
+    "url": "https://github.com/invclaw/bb-plugins/issues"
   },
   "engines": {
     "bb": ">=0.44",

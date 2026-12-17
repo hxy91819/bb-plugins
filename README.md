@@ -15,7 +15,7 @@
 If an older bb installation loads plugins from this checkout, read the [upgrade instructions](docs/migration.md) before updating the checkout.
 
 ```sh
-bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin acp-profile-icons
+bb plugin install git:https://github.com/invclaw/bb-plugins.git@main --plugin acp-profile-icons
 ```
 
 Choose a name from the manifest. See the plugin's own README for setup and permissions. The [AGY launch helper](tools/agy-launch/README.md) is a build dependency with a separate lockfile.

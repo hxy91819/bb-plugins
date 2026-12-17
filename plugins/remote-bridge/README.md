@@ -7,7 +7,7 @@ Pairs with a zero-dependency single-file Python 3 CLI and universal `SKILL.md` (
 ## 1. Install the Optional BB Plugin
 
 ```sh
-bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin remote-bridge --yes
+bb plugin install git:https://github.com/invclaw/bb-plugins.git@main --plugin remote-bridge --yes
 ```
 
 Issue a least-privilege bearer token locally on the BB host (shown once; stored as a SHA-256 hash in the plugin's SQLite database):

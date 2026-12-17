@@ -39,7 +39,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hxy91819/bb-plugins.git",
+    "url": "git+https://github.com/invclaw/bb-plugins.git",
     "directory": "plugins/remote-bridge"
   }
 }

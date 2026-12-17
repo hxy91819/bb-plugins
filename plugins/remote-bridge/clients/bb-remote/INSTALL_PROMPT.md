@@ -11,7 +11,7 @@ Inputs:
 - BB_REMOTE_URL: <YOUR_BB_BRIDGE_URL, e.g. https://bb.example.com/api/v1/plugins/remote-bridge/http>
 - BB_REMOTE_TOKEN: <YOUR_SCOPED_BEARER_TOKEN>
 - BB_REMOTE_CA_CERT_PEM: <OPTIONAL: private root CA public PEM if using self-hosted HTTPS; omit for public CA>
-- SOURCE_BASE: https://raw.githubusercontent.com/hxy91819/bb-plugins/main/plugins/remote-bridge/clients/bb-remote
+- SOURCE_BASE: https://raw.githubusercontent.com/invclaw/bb-plugins/main/plugins/remote-bridge/clients/bb-remote
 - ENABLE_WATCHER: <yes | no> (if yes, also provide your local wakeup command or ask me to confirm)
 
 Steps:

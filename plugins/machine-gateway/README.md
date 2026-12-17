@@ -8,7 +8,7 @@ with the built-in Machines UI, SDK and `bb machine` commands.
 ## Configure
 
 ```sh
-bb plugin install git:https://github.com/hxy91819/bb-plugins.git@main --plugin machine-gateway --yes
+bb plugin install git:https://github.com/invclaw/bb-plugins.git@main --plugin machine-gateway --yes
 bb plugin config machine-gateway set gatewayUrl https://gateway.example.com
 bb settings general defaultMachineAccess machine-gateway
 bb settings general machineServerUrl https://gateway.example.com
