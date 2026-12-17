@@ -42,8 +42,8 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/runtime-toolchain.mjs npm run typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        name: Install provider profile browser test engines
-        working-directory: plugins/acp-profile-icons
+        name: Install browser test engines
+        working-directory: plugins/composer-tools
         run: npx playwright install --with-deps chromium webkit
       - name: Check sidebar coexistence on the selected release
         if: inputs.sidebar_runtime || vars.BB_SIDEBAR_RUNTIME_TAG
