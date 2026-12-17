@@ -36,7 +36,7 @@
     "@hxy91819/dsh-plugins": "https://codeload.github.com/hxy91819/dsh-plugins/tar.gz/bec5767b0db19b2cd9361c9bc872b62d27ead66b"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "oxlint": "^1.79.0",
     "prettier": "3.8.3",
