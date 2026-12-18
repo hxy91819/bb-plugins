@@ -1,0 +1,56 @@
+{
+  "name": "bb-plugin-project-chronicle",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Free-editable living rich-text project document with collapsible feature modules, sentence-level session traceability, native ThreadChat, and Cmd+Enter prompt dispatch.",
+  "scripts": {
+    "build": "bb plugin build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.35.1",
+    "@tiptap/extension-bubble-menu": "^3.35.1",
+    "@tiptap/extension-list": "^3.35.1",
+    "@tiptap/extensions": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
+    "@tiptap/starter-kit": "^3.35.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "https://github.com/hxy91819/bb/releases/download/fork-v0.47.0-20261029.1/bb-plugin-sdk-fork-v0.47.0-20261029.1.tgz",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^12.0.0",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.13.16",
+    "jsdom": "^29.0.1",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "typescript": "^5.7.0",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=24",
+    "bbPluginSdk": ">=0.6.75 <0.7.0"
+  },
+  "bb": {
+    "name": "Project Chronicle",
+    "description": "Free-editable living rich-text project document with collapsible feature modules, sentence-level session traceability, native ThreadChat, and Cmd+Enter prompt dispatch.",
+    "branding": {
+      "icon": "FileText"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/invclaw/bb-plugins.git",
+    "directory": "plugins/project-chronicle"
+  }
+}
