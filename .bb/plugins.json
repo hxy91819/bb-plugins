@@ -26,6 +26,10 @@
     {
       "name": "remote-bridge",
       "source": "./plugins/remote-bridge"
+    },
+    {
+      "name": "project-chronicle",
+      "source": "./plugins/project-chronicle"
     }
   ]
 }
